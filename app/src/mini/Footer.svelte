@@ -27,7 +27,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    margin: 0 calc(-1 * var(--space-2)) calc(-1 * var(--space-1));
+    /* Кнопки не выступают за края плиток выше: подсветка при наведении — по краю содержимого. */
+    margin: 0 0 calc(-1 * var(--space-1));
     padding-top: var(--space-2);
     border-top: 1px solid var(--stroke);
   }

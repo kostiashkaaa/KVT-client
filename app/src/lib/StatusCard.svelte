@@ -555,12 +555,11 @@
   }
 
   /* Тихая кнопка, как «Пинг» и «Проверить» у списка серверов: не спорит с главной.
-     Правый край текста — по краю карточки, отступ кнопки уходит в поле. */
+     Кнопка целиком внутри карточки — подсветка при наведении не выступает за край. */
   .hint .ghost {
     flex: none;
     gap: 6px;
     min-height: 26px;
-    margin-right: calc(-1 * var(--space-2));
     padding: 0 var(--space-2);
     border-color: transparent;
     background: transparent;
