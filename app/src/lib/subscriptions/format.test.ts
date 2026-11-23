@@ -32,9 +32,9 @@ function sub(over: Partial<SubscriptionItem> = {}): SubscriptionItem {
     expire: null,
     updatedAt: sec(NOW) - 3 * HOUR,
     nextUpdate: sec(NOW) + 5 * HOUR,
-    renamed: false,
     lastError: null,
     failedAt: null,
+    linkHost: null,
     supportUrl: null,
     webPageUrl: null,
     announce: null,
@@ -115,6 +115,13 @@ describe("expiry", () => {
     const gone = expiry(sec(NOW) - 2 * DAY);
     expect(gone.tone).toBe("danger");
     expect(gone.text).toContain("продлите у провайдера");
+  });
+
+  it("срок дальше года — дата с годом, без «осталось N дней»", () => {
+    const e = expiry(sec(NOW) + 3679 * DAY);
+    expect(e.tone).toBe("ok");
+    expect(e.text).toMatch(/^До .* \d{4}/);
+    expect(e.text).not.toContain("осталось");
   });
 
   it("по-английски", () => {

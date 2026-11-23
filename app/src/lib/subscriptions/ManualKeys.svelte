@@ -157,13 +157,13 @@
   .keys {
     display: flex;
     flex-direction: column;
-    margin: 0 calc(-1 * var(--space-2));
+    margin: 0;
     padding: 0;
     list-style: none;
   }
 
   .key {
-    padding: var(--space-2);
+    padding: var(--space-2) 0;
     border-top: 1px solid var(--stroke);
   }
 

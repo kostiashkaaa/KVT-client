@@ -87,7 +87,7 @@
   }}
 >
   <fieldset>
-    <legend>{t("Серверы", "Servers")}</legend>
+    <legend>{t("Фильтр серверов", "Server filter")}</legend>
     <label for="keep-{s.id}">{t("Оставить только с этими словами в названии", "Keep only names with these words")}</label>
     <input id="keep-{s.id}" bind:value={keep} autocomplete="off" placeholder={t("Пусто — все. Например: NL, Германия", "Empty — all. For example: NL, Germany")} />
     <label for="drop-{s.id}">{t("Убрать с этими словами", "Remove names with these words")}</label>
@@ -207,9 +207,11 @@
     color: var(--text-2);
   }
 
+  /* Панель под нижней строкой карточки — отделена чертой, чтобы не висеть в воздухе. */
   .editor.advanced {
     gap: var(--space-4);
-    padding-left: 0;
+    padding: var(--space-4) 0 var(--space-2);
+    border-top: 1px solid var(--stroke);
   }
 
   .advanced fieldset {

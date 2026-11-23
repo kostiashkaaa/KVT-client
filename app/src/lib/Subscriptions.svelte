@@ -164,7 +164,7 @@
   }
 
   .note {
-    max-width: var(--measure);
+    max-width: 720px;
   }
 
   .empty {

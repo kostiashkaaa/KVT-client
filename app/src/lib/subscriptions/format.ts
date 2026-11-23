@@ -65,9 +65,17 @@ export type Tone = "ok" | "warn" | "danger";
 
 export function expiry(unix: number): { text: string; tone: Tone } {
   const days = Math.ceil((unix * 1000 - Date.now()) / 86_400_000);
-  const date = new Date(unix * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long" });
+  const when = new Date(unix * 1000);
+  // Год — если срок не в этом году: «до 19 декабря» без года неясно, какого.
+  const date = when.toLocaleDateString(locale(), {
+    day: "numeric",
+    month: "long",
+    ...(when.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+  });
   if (days < 0) return { text: t(`Закончилась ${date} — продлите у провайдера`, `Expired ${date} — renew with your provider`), tone: "danger" };
   if (days === 0) return { text: t("Заканчивается сегодня", "Expires today"), tone: "danger" };
+  // Больше года — «осталось 3679 дней» ничего не говорит: хватит даты.
+  if (days > 365) return { text: t(`До ${date}`, `Until ${date}`), tone: "ok" };
   const left = t(
     `осталось ${count(days, ["день", "дня", "дней"], ["", ""])}`,
     `${count(days, ["", "", ""], ["day", "days"])} left`,

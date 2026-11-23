@@ -18,11 +18,12 @@ export interface SubscriptionItem {
   updatedAt: number;
   /** Когда обновится сама (только у подписок по ссылке). */
   nextUpdate: number | null;
-  /** Название задал пользователь. */
-  renamed: boolean;
   /** Последнее обновление не удалось: почему и когда. */
   lastError: string | null;
   failedAt: number | null;
+  /** Сайт, откуда грузится подписка (только адрес, без пути и токена). Сама ссылка —
+   *  секрет: её копирует Rust по id (`copySubscriptionLink`). У ручной группы — null. */
+  linkHost: string | null;
   /** Ссылки провайдера (только https) — открываются через Rust по id подписки. */
   supportUrl: string | null;
   webPageUrl: string | null;
@@ -144,7 +145,7 @@ export async function listSubscriptions(): Promise<SubscriptionItem[]> {
       const visible = g.servers.filter((s) => previewAllows(options, s));
       return {
       id: g.id,
-      title: previewTitles[g.id] ?? g.title,
+      title: g.title,
       byUrl: g.byUrl,
       servers: visible.length,
       usedBytes: g.meta.usedBytes,
@@ -152,9 +153,9 @@ export async function listSubscriptions(): Promise<SubscriptionItem[]> {
       expire: g.meta.expire,
       updatedAt: g.updatedAt,
       nextUpdate: g.byUrl ? g.updatedAt + 12 * 3600 : null,
-      renamed: g.id in previewTitles,
       lastError: null,
       failedAt: null,
+      linkHost: g.byUrl ? "sub.example.com" : null,
       supportUrl: null,
       webPageUrl: null,
       announce: null,
@@ -280,21 +281,6 @@ export async function refreshAllSubscriptions(): Promise<number> {
   return invoke<number>("refresh_all_subscriptions");
 }
 
-const previewTitles: Record<string, string> = {};
-
-/** Своё название подписки; пустое — снова от провайдера. */
-export async function renameSubscription(
-  id: string,
-  title: string,
-): Promise<void> {
-  if (!inTauri) {
-    if (title.trim()) previewTitles[id] = title.trim();
-    else delete previewTitles[id];
-    return;
-  }
-  await invoke("rename_subscription", { id, title });
-}
-
 /** Открывает в браузере поддержку или сайт провайдера (адрес — из подписки, в Rust). */
 export async function openSubscriptionLink(
   id: string,
@@ -302,6 +288,13 @@ export async function openSubscriptionLink(
 ): Promise<void> {
   if (!inTauri) return;
   await invoke("open_subscription_link", { id, which });
+}
+
+/** Копирует ссылку подписки в буфер обмена. Ссылку кладёт Rust (в историю буфера Windows
+ *  она не попадает), окно её не видит. */
+export async function copySubscriptionLink(id: string): Promise<void> {
+  if (!inTauri) throw new Error(t("Копирование ссылки работает в приложении.", "Copying the link works in the app."));
+  await invoke("copy_subscription_link", { id });
 }
 
 /** Подписки изменились (добавлена, удалена, обновилась в фоне). Возвращает отписку. */

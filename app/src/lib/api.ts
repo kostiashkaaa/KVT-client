@@ -51,8 +51,8 @@ export {
   removeSubscription,
   refreshSubscription,
   refreshAllSubscriptions,
-  renameSubscription,
   openSubscriptionLink,
+  copySubscriptionLink,
   onSubscriptionsChanged,
 } from "./api/subscriptions";
 export {

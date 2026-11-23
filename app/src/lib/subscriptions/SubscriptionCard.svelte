@@ -1,14 +1,16 @@
 <script lang="ts">
-  // Карточка одной подписки: сводка (трафик, срок, протоколы, замечания провайдера),
-  // ссылки и части, у которых своя разметка: шапка, «Расширенные», ключи вручную.
+  // Карточка одной подписки: сводка (трафик, срок, замечания провайдера) и части,
+  // у которых своя разметка: шапка, серверы, ключи вручную, нижняя строка, «Расширенные».
   import { count, t } from "../i18n";
   import Icon from "../Icon.svelte";
-  import { openSubscriptionLink, type SubscriptionItem } from "../api";
+  import type { SubscriptionItem } from "../api";
   import ManualKeys from "./ManualKeys.svelte";
   import SubscriptionAdvanced from "./SubscriptionAdvanced.svelte";
+  import SubscriptionFooter from "./SubscriptionFooter.svelte";
   import SubscriptionHead from "./SubscriptionHead.svelte";
+  import SubscriptionServers from "./SubscriptionServers.svelte";
   import SubscriptionStats from "./SubscriptionStats.svelte";
-  import { customized, expiry, protocolTitle, skippedCount, skippedSummary, trouble, usage } from "./format";
+  import { expiry, skippedCount, skippedSummary, trouble, usage } from "./format";
   import type { ListUi } from "./ui.svelte";
 
   let {
@@ -32,15 +34,10 @@
   const use = $derived(usage(s));
   const exp = $derived(s.expire ? expiry(s.expire) : null);
   const skipped = $derived(skippedCount(s));
-
-  /** «Расширенные» открыты у одной подписки на всю страницу. */
-  function toggleAdvanced(item: SubscriptionItem) {
-    ui.advanced = ui.advanced === item.id ? null : item.id;
-  }
 </script>
 
 <li class="card sub" class:problem={!!s.lastError}>
-  <SubscriptionHead {s} {ui} {refreshing} {refreshingAll} {act} {refresh} {reload} />
+  <SubscriptionHead {s} {act} />
 
   {#if s.lastError && s.failedAt}
     <p class="trouble appear">
@@ -51,15 +48,6 @@
 
   {#if use || exp}
     <SubscriptionStats {use} {exp} />
-  {/if}
-
-  <!-- У ручной группы протокол виден у каждого ключа — сводка не нужна. -->
-  {#if s.byUrl && s.protocols.length > 0}
-    <ul class="chips" aria-label={t("Протоколы серверов", "Server protocols")}>
-      {#each s.protocols as p (p.protocol)}
-        <li class="chip">{protocolTitle(p.protocol)}<span>{p.count}</span></li>
-      {/each}
-    </ul>
   {/if}
 
   {#if s.announce}
@@ -97,36 +85,19 @@
     </details>
   {/if}
 
-  {#if s.supportUrl || s.webPageUrl || s.byUrl}
-    <div class="links">
-      {#if s.byUrl}
-        <button
-          class="btn ghost"
-          aria-expanded={ui.advanced === s.id}
-          onclick={() => toggleAdvanced(s)}
-        >
-          <Icon name="settings" size={16} />{t(`Расширенные${customized(s) ? " · настроено" : ""}`, `Advanced${customized(s) ? " · customized" : ""}`)}
-        </button>
-      {/if}
-      {#if s.supportUrl}
-        <button class="btn ghost" onclick={() => act(() => openSubscriptionLink(s.id, "support"))}>
-          <Icon name="external" size={16} />{t("Поддержка провайдера", "Provider support")}
-        </button>
-      {/if}
-      {#if s.webPageUrl}
-        <button class="btn ghost" onclick={() => act(() => openSubscriptionLink(s.id, "site"))}>
-          <Icon name="external" size={16} />{t("Личный кабинет", "Account page")}
-        </button>
-      {/if}
-    </div>
-  {/if}
-
-  {#if ui.advanced === s.id}
-    <SubscriptionAdvanced {s} onclose={() => (ui.advanced = null)} onchange={reload} />
+  <!-- Серверы подписки по ссылке; ключи ручной группы — ниже, со своими кнопками. -->
+  {#if s.byUrl}
+    <SubscriptionServers id={s.id} {ui} />
   {/if}
 
   {#if s.keys.length > 0}
     <ManualKeys keys={s.keys} {ui} {act} {reload} />
+  {/if}
+
+  <SubscriptionFooter {s} {ui} {refreshing} {refreshingAll} {act} {refresh} />
+
+  {#if ui.advanced === s.id}
+    <SubscriptionAdvanced {s} onclose={() => (ui.advanced = null)} onchange={reload} />
   {/if}
 </li>
 
@@ -142,6 +113,8 @@
   /* Подписка не обновилась — тонкая полоса слева, как у баннеров. */
   .sub.problem {
     border-left: 3px solid var(--warn);
+    /* Полоса шире обычной рамки на 2 px — содержимое остаётся на одной линии с другими. */
+    padding-left: calc(var(--space-5) - 2px);
   }
 
   .caption {
@@ -162,32 +135,6 @@
   .trouble :global(svg) {
     margin-top: 1px;
     color: var(--warn);
-  }
-
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 22px;
-    padding: 0 var(--space-2);
-    border: 1px solid var(--stroke);
-    border-radius: 11px;
-    font-size: 12px;
-    color: var(--text-2);
-  }
-
-  .chip span {
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
   }
 
   .announce {
@@ -215,24 +162,5 @@
   .skipped ul {
     margin: var(--space-1) 0;
     padding-left: var(--space-5);
-  }
-
-  .links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-    margin: calc(-1 * var(--space-1)) 0 0 calc(-1 * var(--space-2));
-  }
-
-  .btn.ghost {
-    min-height: 28px;
-    border-color: transparent;
-    background: transparent;
-    color: var(--text-2);
-  }
-
-  .btn.ghost:hover:not(:disabled) {
-    background: var(--surface-hover);
-    color: var(--text);
   }
 </style>
