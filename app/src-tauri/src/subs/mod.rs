@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 mod edit;
 mod error;
+mod link;
 mod options;
 mod refresh;
 mod selection;
@@ -25,6 +26,7 @@ mod view;
 // доступны как `subs::…`, как до разбиения на модули.
 pub use edit::*;
 pub use error::SubsError;
+pub use link::*;
 pub use options::*;
 pub use refresh::*;
 use selection::*;

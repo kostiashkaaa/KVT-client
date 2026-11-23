@@ -20,6 +20,9 @@ pub struct SubscriptionItem {
     /// Последнее обновление не удалось: когда и почему (без ссылки).
     last_error: Option<String>,
     failed_at: Option<u64>,
+    /// Адрес сайта, откуда подписка загружается (без пути и токена ссылки). Сама
+    /// ссылка — секрет: её только копирует Rust (`copy_subscription_link`).
+    link_host: Option<String>,
     /// Ссылки и текст провайдера (только https; текст выводится без разметки).
     support_url: Option<String>,
     web_page_url: Option<String>,
@@ -173,6 +176,7 @@ pub async fn list_subscriptions(
                 renamed: s.custom_title.is_some(),
                 last_error: s.last_error.as_ref().map(|e| e.message.clone()),
                 failed_at: s.last_error.as_ref().map(|e| e.at),
+                link_host: link_host(s),
                 support_url: s.meta.support_url.clone(),
                 web_page_url: s.meta.web_page_url.clone(),
                 announce: s.meta.announce.clone(),

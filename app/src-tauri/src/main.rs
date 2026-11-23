@@ -150,6 +150,7 @@ fn main() {
             subs::rename_subscription,
             subs::refresh_all_subscriptions,
             subs::open_subscription_link,
+            subs::copy_subscription_link,
             subs::list_subscriptions,
             subs::remove_subscription,
             subs::remove_server,
