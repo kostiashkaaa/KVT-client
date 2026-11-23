@@ -15,8 +15,6 @@ pub struct SubscriptionItem {
     updated_at: u64,
     /// Когда подписка обновится сама (только у подписок по ссылке).
     next_update: Option<u64>,
-    /// Название задал пользователь, а не провайдер.
-    renamed: bool,
     /// Последнее обновление не удалось: когда и почему (без ссылки).
     last_error: Option<String>,
     failed_at: Option<u64>,
@@ -173,7 +171,6 @@ pub async fn list_subscriptions(
                 expire: s.meta.expire,
                 updated_at: s.updated_at,
                 next_update: s.url.is_some().then_some(s.next_update),
-                renamed: s.custom_title.is_some(),
                 last_error: s.last_error.as_ref().map(|e| e.message.clone()),
                 failed_at: s.last_error.as_ref().map(|e| e.at),
                 link_host: link_host(s),

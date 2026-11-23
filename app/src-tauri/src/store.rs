@@ -27,7 +27,8 @@ pub struct Subscription {
     pub updated_at: u64,
     /// Unix-время следующего автообновления (с разбросом, чтобы не ходить синхронно).
     pub next_update: u64,
-    /// Название, которое задал пользователь; важнее названия от провайдера.
+    /// Название, которое пользователь задал в прежних версиях (теперь поменять его нельзя,
+    /// но оно остаётся); важнее названия от провайдера.
     pub custom_title: Option<String>,
     /// Последнее обновление не удалось: когда и почему. Сбрасывается удачным.
     pub last_error: Option<RefreshError>,
@@ -433,16 +434,6 @@ impl Store {
         }
     }
 
-    /// Своё название подписки; пустое — снова название от провайдера.
-    pub fn rename(&mut self, id: &str, title: &str) -> bool {
-        let title = title.trim();
-        let Some(s) = self.subscriptions.iter_mut().find(|s| s.id == id) else {
-            return false;
-        };
-        s.custom_title = Some(title.to_owned()).filter(|t| !t.is_empty());
-        true
-    }
-
     pub fn remove(&mut self, id: &str) {
         self.subscriptions.retain(|s| s.id != id);
         if self.active.as_deref() == Some(id) {
@@ -576,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn rename_and_refresh_error_survive_reload() {
+    fn custom_title_and_refresh_error_survive_reload() {
         let path = tmp("rename");
         let mut store = Store::load(path.clone());
         let id = store.add(
@@ -585,7 +576,8 @@ mod tests {
             SubscriptionMeta::default(),
             1,
         );
-        assert!(store.rename(&id, "  Рабочая  "));
+        // Название, заданное в прежних версиях (поменять его теперь нельзя), лежит в файле.
+        store.subscriptions[0].custom_title = Some("Рабочая".into());
         store.postpone(&id, 5, Some("Сервер подписки ответил ошибкой 403"));
         store.save().unwrap();
 
@@ -598,10 +590,6 @@ mod tests {
         let s = loaded.get(&id).unwrap();
         assert!(s.last_error.is_none());
         assert_eq!(s.custom_title.as_deref(), Some("Рабочая"));
-        // Пустое название — снова от провайдера.
-        assert!(loaded.rename(&id, " "));
-        assert!(loaded.get(&id).unwrap().custom_title.is_none());
-        assert!(!loaded.rename("нет такой", "x"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

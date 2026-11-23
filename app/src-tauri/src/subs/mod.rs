@@ -272,33 +272,6 @@ pub async fn add_input(
     Ok(report)
 }
 
-/// Своё название подписки (пустое — снова от провайдера). Меняется и в списке на
-/// главной, и в трее.
-#[tauri::command]
-pub fn rename_subscription(
-    id: String,
-    title: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let title = title.trim();
-    if title.chars().count() > 80 || title.chars().any(char::is_control) {
-        return Err(kvt_core::i18n::tr(
-            "Название длиннее 80 символов или с непечатаемыми символами.",
-            "The name is longer than 80 characters or has non-printable characters.",
-        )
-        .into());
-    }
-    let found = with_store(&state, |s| s.rename(&id, title))?;
-    if !found {
-        return Err(SubsError::Gone.into());
-    }
-    rebuild(&state)?;
-    crate::tray::invalidate(&app);
-    notify(&app);
-    Ok(())
-}
-
 /// Как добавилась подписка при переносе из другого клиента.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Imported {
