@@ -1,4 +1,4 @@
-import { inTauri, invoke } from "./bridge";
+import { inTauri, invoke, listen } from "./bridge";
 import type { Mode } from "./connection";
 import { previewPanel, previewPanelAct } from "./preview";
 
@@ -80,6 +80,13 @@ export async function panelAct(id: PanelAction): Promise<void> {
 /** Страница измерила содержимое: Rust ставит окно у значка и (в первый раз) показывает. */
 export async function panelReady(height: number): Promise<void> {
   if (inTauri) await invoke("panel_ready", { height });
+}
+
+/** Окно панели показано — событие от Rust, при каждом показе. Подписка готова, когда
+ *  выполнится обещание; оно же отдаёт отписку. В превью окна нет. */
+export function onPanelShown(handler: () => void): Promise<() => void> {
+  if (!inTauri) return Promise.resolve(() => {});
+  return listen("panel-shown", handler);
 }
 
 /** Закрыть панель (Esc). */

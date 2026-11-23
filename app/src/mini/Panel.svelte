@@ -1,6 +1,6 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
-  import { inApp, panelClose, panelReady } from "../lib/api";
+  import { inApp, onPanelShown, panelClose, panelReady } from "../lib/api";
   import Alerts from "./Alerts.svelte";
   import Footer from "./Footer.svelte";
   import ModeTiles from "./ModeTiles.svelte";
@@ -8,7 +8,16 @@
   import ServerPick from "./ServerPick.svelte";
   import ServicesRow from "./ServicesRow.svelte";
   import StatusHeader from "./StatusHeader.svelte";
-  import { panel, start, status } from "./store.svelte";
+  import { panel, refresh, start, status } from "./store.svelte";
+
+  /** Столько страница ждёт первые данные: дольше — окно показывается с каркасом. */
+  const DATA_WAIT_MS = 300;
+  /** Кадры в скрытом окне могут не идти (страницу считают невидимой): ждать их дольше
+   *  этого незачем — окно показывается и так. */
+  const PAINT_WAIT_MS = 60;
+  /** Rust не прислал событие показа — панель проявляется сама, иначе она осталась бы
+   *  невидимой. */
+  const REVEAL_FALLBACK_MS = 500;
 
   $effect(() => start());
 
@@ -19,44 +28,99 @@
   /** Режимы, сервер, сервисы и переключатели — пока есть что настраивать. */
   const settings = $derived(!down && !sv.blocked);
 
-  // Высота зависит от состояния (плашка, список серверов, режим «Zapret»): сообщаем её
-  // Rust при каждом изменении, он заново ставит окно у значка. Первое сообщение — и повод
-  // показать окно, поэтому каркас рисуется сразу, ещё до данных: окно открывается, не
-  // дожидаясь ответов, а данные проявляются на месте.
   let root = $state<HTMLElement | null>(null);
+
+  // Окно показывается один раз — готовым: когда пришли данные и страница нарисована с
+  // ними. Так нет ни каркаса, ни смены размера на глазах. Если данные не пришли за
+  // `DATA_WAIT_MS` (служба отвечает долго), окно открывается с каркасом, а размер потом
+  // поправляется.
+  let gaveUp = $state(false);
+  const ready = $derived((panel.polled && view !== null) || gaveUp);
+  $effect(() => {
+    const timer = setTimeout(() => (gaveUp = true), DATA_WAIT_MS);
+    return () => clearTimeout(timer);
+  });
+
+  /** Два кадра подряд (или `PAINT_WAIT_MS`): после них страница точно нарисована. */
+  function painted(): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, PAINT_WAIT_MS);
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          clearTimeout(timer);
+          resolve();
+        }),
+      );
+    });
+  }
+
+  /** Доигрывает начатые анимации (проявление блоков, `in:fade`): показанное окно не
+   *  должно играть их заново поверх своего появления. Бесконечные (пульс каркаса, кольцо
+   *  подключения) не трогаем — `finish()` на них бросает. */
+  function settle() {
+    for (const animation of document.getAnimations()) {
+      try {
+        animation.finish();
+      } catch {
+        // Бесконечная анимация — пусть идёт.
+      }
+    }
+  }
+
+  // Высота зависит от состояния (плашка, список серверов, режим «Zapret»): сообщаем её
+  // Rust при каждом изменении, он заново ставит окно у значка. Первое сообщение — и
+  // повод показать окно, поэтому оно уходит, когда страница готова (`ready`) и
+  // нарисована, а подписка на события Rust уже есть.
   let reported = 0;
   $effect(() => {
     const el = root;
-    if (!el) return;
+    if (!el || !ready) return;
+    let stopped = false;
+    let observer: ResizeObserver | undefined;
     const report = () => {
       const height = Math.ceil(el.getBoundingClientRect().height);
       if (height === reported) return;
       reported = height;
       void panelReady(height);
     };
-    report();
-    const observer = new ResizeObserver(report);
-    observer.observe(el);
-    return () => observer.disconnect();
+    void Promise.all([subscribed, painted()]).then(() => {
+      if (stopped) return;
+      settle();
+      report();
+      observer = new ResizeObserver(report);
+      observer.observe(el);
+      setTimeout(() => {
+        if (!stopped && !revealed) reveal();
+      }, REVEAL_FALLBACK_MS);
+    });
+    return () => {
+      stopped = true;
+      observer?.disconnect();
+    };
   });
 
-  // Появление панели: играем, когда окно показывает Rust — при первом открытии и каждом
-  // повторном (окно живёт минуту после закрытия, страница не монтируется заново). В
-  // превью окно «видно» сразу — всплываем на месте.
+  // Появление панели — по событию Rust: он шлёт его при каждом показе окна. Проявляется
+  // только первый показ. Повторный (окно живёт минуту после закрытия, страница не
+  // монтируется заново) содержимое не трогает: скрытая страница кадров не рисует, и окно
+  // сначала показало бы старый кадр — «погасить и проявить заново» вышло бы миганием.
+  // Данные при этом читаются сразу, не дожидаясь опроса: они могли устареть.
+  // `visibilitychange` не годится: окно скрывается, а WebView остаётся «видимым».
+  let revealed = false;
   function reveal() {
     const el = root;
     if (!el) return;
-    el.classList.remove("revealed");
-    void el.offsetWidth; // перезапуск анимации при повторном показе
+    if (revealed) {
+      void refresh();
+      return;
+    }
+    revealed = true;
     el.classList.add("revealed");
   }
-  const onVisibility = () => {
-    if (!document.hidden) reveal();
-  };
+  const subscribed = onPanelShown(reveal);
+  $effect(() => () => void subscribed.then((off) => off()));
+  // Превью в браузере: окна нет — панель всплывает на месте, как только отрисована.
   $effect(() => {
-    if (document.visibilityState === "visible") reveal();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    if (!inApp && root) reveal();
   });
 </script>
 
@@ -76,7 +140,8 @@
       <Footer />
     </div>
   {:else}
-    <!-- Каркас, пока страница читает выбор и статус: по очертаниям — как готовая панель. -->
+    <!-- Каркас — только если данные не пришли за 0,3 с: обычно окно открывается сразу с
+         содержимым. По очертаниям — как готовая панель. -->
     <div class="skeleton" aria-hidden="true">
       <span class="sk status"></span>
       <span class="sk tiles"></span>
@@ -102,9 +167,11 @@
     gap: var(--space-3);
     padding: var(--space-4) var(--space-4) var(--space-2);
     background: var(--panel);
-    /* Всплытие при показе окна: до него страница ждёт в скрытом окне. */
+    /* Всплытие при первом показе окна: до него страница ждёт в скрытом окне (событие
+       Rust). Рамка и Acrylic окна появляются сразу, поэтому подъём небольшой —
+       содержимое не «ездит» внутри неподвижной рамки. */
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
 
   /* Класс вешает `reveal()` при показе окна — Svelte его в шаблоне не видит. */
@@ -112,8 +179,8 @@
     opacity: 1;
     transform: none;
     transition:
-      opacity 180ms var(--ease),
-      transform 180ms var(--ease);
+      opacity 160ms var(--ease),
+      transform 160ms var(--ease);
   }
 
   .content {

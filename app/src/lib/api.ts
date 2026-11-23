@@ -170,6 +170,7 @@ export {
   panelReady,
   panelClose,
   panelOpen,
+  onPanelShown,
 } from "./api/panel";
 export {
   type TgProxyStatus,
