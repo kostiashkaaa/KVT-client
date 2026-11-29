@@ -14,6 +14,8 @@ use kvt_core::zapret::{self};
 use std::path::{Path, PathBuf};
 
 const MAX_ARCHIVE: usize = 30 * 1024 * 1024;
+/// Список из 20 релизов с описаниями — около 150 КБ; с запасом на длинные описания.
+const MAX_RELEASES: usize = 2 * 1024 * 1024;
 
 /// Скачивает архив и сверяет SHA-256.
 async fn fetch_archive(http: &NetClient, url: &str, sha256: &str) -> Result<Vec<u8>, ZapretError> {
@@ -100,18 +102,19 @@ pub struct Prepared {
     fallback_bin: PathBuf,
 }
 
-/// «Обновить», шаг 1 — пока VPN и winws ещё работают: узнать последний релиз и
-/// скачать архив (при подключённом VPN — напрямую, при неудаче через туннель).
-/// `Err(отчёт)` — обновлять нечего.
+/// «Обновить», шаг 1 — пока VPN и winws ещё работают: узнать последний релиз нашей
+/// линии (1.x: стратегии 2.x рассчитаны на winws2, и после установки не нашлось бы ни
+/// одной подходящей) и скачать архив (при подключённом VPN — напрямую, при неудаче через
+/// туннель). `Err(отчёт)` — обновлять нечего.
 pub async fn fetch_update(
     paths: &Paths,
     http: &NetClient,
 ) -> Result<Result<Prepared, MaintenanceReport>, ZapretError> {
     let body = http
-        .get(zapret::RELEASES_API, 1024 * 1024)
+        .get(zapret::RELEASES_API, MAX_RELEASES)
         .await
         .map_err(|e| ZapretError::Version(e.to_string()))?;
-    let release = zapret::parse_release(&body)?;
+    let release = zapret::parse_releases(&body)?;
     let active = active_bundle(paths);
     let current = read_version(&active);
     if !zapret::newer(&release.version, &current) {

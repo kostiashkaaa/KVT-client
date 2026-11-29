@@ -213,9 +213,13 @@ export interface ZapretInfo {
 }
 
 export interface FlowsealRelease {
+  /** Последний стабильный релиз линии 1.x — её KVT умеет ставить. */
   version: string;
   zipUrl: string;
   sha256: string;
+  /** Следующая линия Flowseal (zapret2), если вышла, — в том числе предварительная
+   *  (`2.0.0-rc2`). KVT её не ставит: перейдёт вместе с обновлением KVT. */
+  newerLine: string | null;
 }
 
 export interface MaintenanceReport {
@@ -303,7 +307,7 @@ export async function zapretInfo(): Promise<ZapretInfo> {
 export async function zapretLatest(force = false): Promise<FlowsealRelease> {
   if (!inTauri) {
     await new Promise((r) => setTimeout(r, 400));
-    return { version: "1.10.5", zipUrl: "", sha256: "" };
+    return { version: "1.10.5", zipUrl: "", sha256: "", newerLine: "2.0.0-rc2" };
   }
   return invoke<FlowsealRelease>("zapret_latest", { force });
 }

@@ -105,6 +105,15 @@
           {info.updated ? t(`(в поставке KVT — ${info.bundledVersion})`, `(shipped with KVT: ${info.bundledVersion})`) : ""}
         </span>
       </dd>
+      {#if latest?.newerLine}
+        <dt>{t("Новая линия", "Next line")}</dt>
+        <dd class="caption">
+          {t(
+            `Flowseal ${latest.newerLine} — на zapret2 (winws2). KVT пока работает на winws 1.x, переход придёт с обновлением KVT.`,
+            `Flowseal ${latest.newerLine} runs on zapret2 (winws2). KVT still uses winws 1.x; the switch will come with a KVT update.`,
+          )}
+        </dd>
+      {/if}
       <dt>{t("Файлы", "Files")}</dt>
       <dd class:bad={!info.ok}>{info.ok ? t(`целы, стратегий: ${info.strategies}`, `intact, strategies: ${info.strategies}`) : t(`повреждены: ${info.problem}`, `damaged: ${info.problem}`)}</dd>
       <dt>{t("Драйвер WinDivert", "WinDivert driver")}</dt>

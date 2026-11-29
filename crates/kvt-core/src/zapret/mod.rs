@@ -20,8 +20,9 @@ mod tests;
 pub use bat::parse_bat;
 pub use lists::{user_lists, valid_domain, UserLists, EMPTY_HOSTLIST, EMPTY_IPSET};
 pub use release::{
-    archive_url, binary_known, newer, parse_release, valid_version, Release, ReleaseError,
-    ARCHIVE_SHA256, BINARIES, BINARY_HASHES, FLOWSEAL_VERSION, RELEASES_API,
+    archive_url, binary_known, newer, parse_release, parse_releases, valid_version, Release,
+    ReleaseError, ARCHIVE_SHA256, BINARIES, BINARY_HASHES, ENGINE_MAJOR, FLOWSEAL_VERSION,
+    RELEASES_API,
 };
 pub use render::{render, GameFilter, RenderContext};
 pub use strategy::{sort, title, valid_id, Strategy, ZapretError, PREFERRED_ORDER};

@@ -222,7 +222,8 @@ pub async fn zapret_info() -> Result<ZapretInfo, String> {
     Ok(info().await?)
 }
 
-/// Последний релиз Flowseal (один запрос к API GitHub, ответ живёт 6 часов).
+/// Последний стабильный релиз Flowseal нашей линии 1.x и, если есть, версия следующей
+/// (один запрос к API GitHub, ответ живёт 6 часов).
 #[tauri::command]
 pub async fn zapret_latest(force: bool, state: State<'_, AppState>) -> Result<Release, String> {
     Ok(latest(force, &state).await?)
@@ -256,14 +257,19 @@ async fn latest(force: bool, state: &AppState) -> Result<Release, ZapretError> {
         .map_err(|e| ZapretError::Release(e.without_url().to_string()))?;
     let start = Instant::now();
     let body = async {
-        client
+        let bytes = client
             .get(kvt_core::zapret::RELEASES_API)
             .send()
             .await
             .map_err(|e| e.without_url().to_string())?
             .bytes()
             .await
-            .map_err(|e| e.without_url().to_string())
+            .map_err(|e| e.without_url().to_string())?;
+        // Список из 20 релизов — около 150 КБ; больше 2 МБ — не он.
+        if bytes.len() > 2 * 1024 * 1024 {
+            return Err(tr("слишком большой ответ", "response too large").to_owned());
+        }
+        Ok(bytes)
     }
     .await;
     {
@@ -290,7 +296,7 @@ async fn latest(force: bool, state: &AppState) -> Result<Release, ZapretError> {
         );
     }
     let body = body.map_err(ZapretError::Release)?;
-    let release = kvt_core::zapret::parse_release(&body)?;
+    let release = kvt_core::zapret::parse_releases(&body)?;
     if let Ok(mut cache) = state.zapret_release.lock() {
         *cache = Some((Instant::now(), release.clone()));
     }
@@ -507,7 +513,7 @@ mod tests {
         println!("загрузка: {}", c.download);
     }
 
-    /// Последний релиз Flowseal: `cargo test -p kvt-app real_flowseal_release -- --ignored --nocapture`.
+    /// Последний релиз Flowseal нашей линии: `cargo test -p kvt-app real_flowseal_release -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore = "ходит в API GitHub"]
     async fn real_flowseal_release() {
@@ -522,8 +528,9 @@ mod tests {
             .bytes()
             .await
             .unwrap();
-        let r = kvt_core::zapret::parse_release(&body).unwrap();
+        let r = kvt_core::zapret::parse_releases(&body).unwrap();
         println!("{r:?}");
         assert!(kvt_core::zapret::valid_version(&r.version));
+        assert!(r.version.starts_with("1."));
     }
 }

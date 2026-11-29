@@ -8,8 +8,16 @@ pub const FLOWSEAL_VERSION: &str = "1.10.4";
 
 /// Архив релиза, с которым собран KVT: им «Переустановить» восстанавливает комплект.
 pub const ARCHIVE_SHA256: &str = "291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34";
+/// Линия Flowseal, которую KVT умеет запускать: 1.x работает на `winws` (zapret 1). С 2.0
+/// набор переехал на `winws2` и Lua (zapret2) — такие стратегии белый список флагов
+/// отвергнет целиком, поэтому `releases/latest` не годится: когда 2.0.0 станет стабильным,
+/// он вернёт именно его. Берётся список релизов, а в нём — лучший стабильный 1.x.
+pub const ENGINE_MAJOR: u64 = 1;
+
+/// Последние релизы одним запросом (в списке и предварительные: по ним видно, что вышла
+/// следующая линия). Двадцати хватает с запасом: стабильный 1.x должен быть среди них.
 pub const RELEASES_API: &str =
-    "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest";
+    "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases?per_page=20";
 const DOWNLOAD_PREFIX: &str =
     "https://github.com/Flowseal/zapret-discord-youtube/releases/download/";
 
@@ -67,17 +75,19 @@ pub fn newer(a: &str, b: &str) -> bool {
     parts(a) > parts(b)
 }
 
-/// Последний релиз Flowseal по ответу API GitHub.
+/// Последний релиз Flowseal нашей линии ([`ENGINE_MAJOR`]) по ответу API GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Release {
     pub version: String,
     pub zip_url: String,
     pub sha256: String,
+    /// Версия следующей линии (`2.0.0-rc2`), если Flowseal её уже выпустил — в том числе
+    /// предварительную. KVT её не ставит: окно только сообщает, что она есть.
+    #[serde(default)]
+    pub newer_line: Option<String>,
 }
 
-/// Разбор `releases/latest`. Ссылка — только на релизы Flowseal, хэш — из `digest`
-/// (GitHub считает его сам при загрузке файла).
 /// Ответ GitHub о релизе Flowseal не подошёл.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ReleaseError {
@@ -98,22 +108,99 @@ pub enum ReleaseError {
         )
     )]
     NoHash,
+    #[error("{}", crate::trf!(
+        "среди последних релизов нет стабильной версии {}.x",
+        "there is no stable {}.x version among the latest releases",
+        ENGINE_MAJOR
+    ))]
+    NoCompatible,
 }
 
+#[derive(Deserialize)]
+struct RawAsset {
+    name: String,
+    browser_download_url: String,
+    digest: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawRelease {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<RawAsset>,
+}
+
+impl RawRelease {
+    fn version(&self) -> &str {
+        self.tag_name.trim_start_matches('v')
+    }
+}
+
+/// Номер линии по началу версии: `2.0.0-rc2` → 2. Не число (или не влезает в `u64`) —
+/// `None`.
+fn major(version: &str) -> Option<u64> {
+    let digits: String = version.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// Версию из чужого ответа показываем в окне — только буквы, цифры и `.-+`.
+fn displayable(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= 32
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+}
+
+/// Разбор одного релиза (объект ответа GitHub). Ссылка — только на релизы Flowseal, хэш
+/// — из `digest` (GitHub считает его сам при загрузке файла).
 pub fn parse_release(json: &[u8]) -> Result<Release, ReleaseError> {
-    #[derive(Deserialize)]
-    struct Asset {
-        name: String,
-        browser_download_url: String,
-        digest: Option<String>,
+    let raw: RawRelease =
+        serde_json::from_slice(json).map_err(|e| ReleaseError::Json(e.to_string()))?;
+    release_from(raw)
+}
+
+/// Разбор списка релизов (`/releases`): лучший стабильный релиз линии [`ENGINE_MAJOR`], а
+/// выпущенная следующая линия — в `newer_line`. Черновики и предварительные релизы нашей
+/// линии пропускаются, порядок в ответе не важен: версии сравниваются по числам.
+pub fn parse_releases(json: &[u8]) -> Result<Release, ReleaseError> {
+    let raws: Vec<RawRelease> =
+        serde_json::from_slice(json).map_err(|e| ReleaseError::Json(e.to_string()))?;
+    let mut ours: Option<RawRelease> = None;
+    let mut newer_line: Option<String> = None;
+    for raw in raws {
+        if raw.draft {
+            continue;
+        }
+        let version = raw.version();
+        match major(version) {
+            // В ответе новые релизы идут первыми, поэтому берём первую найденную линию.
+            Some(m) if m > ENGINE_MAJOR && newer_line.is_none() && displayable(version) => {
+                newer_line = Some(version.to_owned());
+            }
+            Some(ENGINE_MAJOR)
+                if !raw.prerelease
+                    && valid_version(version)
+                    && ours
+                        .as_ref()
+                        .is_none_or(|best| newer(version, best.version())) =>
+            {
+                ours = Some(raw);
+            }
+            _ => {}
+        }
     }
-    #[derive(Deserialize)]
-    struct Raw {
-        tag_name: String,
-        assets: Vec<Asset>,
-    }
-    let raw: Raw = serde_json::from_slice(json).map_err(|e| ReleaseError::Json(e.to_string()))?;
-    let version = raw.tag_name.trim_start_matches('v').to_owned();
+    let mut release = release_from(ours.ok_or(ReleaseError::NoCompatible)?)?;
+    release.newer_line = newer_line;
+    Ok(release)
+}
+
+fn release_from(raw: RawRelease) -> Result<Release, ReleaseError> {
+    let version = raw.version().to_owned();
     if !valid_version(&version) {
         return Err(ReleaseError::Version(raw.tag_name));
     }
@@ -134,5 +221,6 @@ pub fn parse_release(json: &[u8]) -> Result<Release, ReleaseError> {
         version,
         zip_url: asset.browser_download_url,
         sha256,
+        newer_line: None,
     })
 }

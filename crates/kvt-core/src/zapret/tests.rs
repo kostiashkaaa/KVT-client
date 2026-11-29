@@ -224,6 +224,143 @@ fn release_from_elsewhere_is_rejected() {
     assert!(parse_release(bad_tag).is_err());
 }
 
+/// Элемент списка релизов с настоящим адресом архива и хэшем.
+fn entry(tag: &str, prerelease: bool, draft: bool) -> String {
+    let url = archive_url(tag);
+    format!(
+        r#"{{"tag_name":"{tag}","draft":{draft},"prerelease":{prerelease},"assets":[{{"name":"zapret-discord-youtube-{tag}.zip","browser_download_url":"{url}","digest":"sha256:{ARCHIVE_SHA256}"}}]}}"#
+    )
+}
+
+fn list(entries: &[String]) -> Vec<u8> {
+    format!("[{}]", entries.join(",")).into_bytes()
+}
+
+/// Так выглядел ответ 29.11.2026: два предварительных 2.0.0 над стабильным 1.10.4.
+#[test]
+fn releases_stay_on_our_line_and_mention_the_next() {
+    let json = list(&[
+        entry("2.0.0-rc2", true, false),
+        entry("2.0.0-rc", true, false),
+        entry("1.10.4", false, false),
+        entry("1.10.3", false, false),
+    ]);
+    let r = parse_releases(&json).unwrap();
+    assert_eq!(r.version, "1.10.4");
+    assert_eq!(r.newer_line.as_deref(), Some("2.0.0-rc2"));
+    assert_eq!(r.sha256, ARCHIVE_SHA256);
+    assert!(r
+        .zip_url
+        .ends_with("/1.10.4/zapret-discord-youtube-1.10.4.zip"));
+}
+
+/// Стабильный 2.0.0 — самый новый, но «Обновить» ему не предлагается.
+#[test]
+fn stable_next_line_is_never_offered() {
+    let json = list(&[entry("2.0.0", false, false), entry("1.10.4", false, false)]);
+    let r = parse_releases(&json).unwrap();
+    assert_eq!(r.version, "1.10.4");
+    assert_eq!(r.newer_line.as_deref(), Some("2.0.0"));
+    // `v` в теге не мешает.
+    let r = parse_releases(&list(&[
+        entry("v2.1.0", false, false),
+        entry("1.10.4", false, false),
+    ]))
+    .unwrap();
+    assert_eq!(r.newer_line.as_deref(), Some("2.1.0"));
+}
+
+#[test]
+fn releases_are_compared_by_number_not_by_order() {
+    let json = list(&[
+        entry("1.9.9", false, false),
+        entry("1.10.4", false, false),
+        entry("1.10.10", false, false),
+        entry("1.10.9", false, false),
+    ]);
+    let r = parse_releases(&json).unwrap();
+    assert_eq!(r.version, "1.10.10");
+    assert_eq!(r.newer_line, None);
+}
+
+#[test]
+fn drafts_and_prereleases_of_our_line_are_skipped() {
+    let json = list(&[
+        entry("1.11.0", false, true),
+        entry("1.10.5", true, false),
+        entry("1.10.4", false, false),
+    ]);
+    assert_eq!(parse_releases(&json).unwrap().version, "1.10.4");
+    // Тег с буквой (`1.9.9d`) стабильным релизом KVT не считается.
+    let letters = list(&[entry("1.9.9d", false, false), entry("1.9.9", false, false)]);
+    assert_eq!(parse_releases(&letters).unwrap().version, "1.9.9");
+}
+
+#[test]
+fn no_compatible_release_is_an_error() {
+    let only_next = list(&[entry("2.0.0", false, false), entry("2.0.0-rc", true, false)]);
+    assert_eq!(parse_releases(&only_next), Err(ReleaseError::NoCompatible));
+    assert_eq!(parse_releases(b"[]"), Err(ReleaseError::NoCompatible));
+}
+
+#[test]
+fn bad_release_list_is_rejected() {
+    // Не список, а одиночный объект или мусор.
+    assert!(matches!(
+        parse_releases(entry("1.10.4", false, false).as_bytes()),
+        Err(ReleaseError::Json(_))
+    ));
+    assert!(matches!(
+        parse_releases(b"<html>"),
+        Err(ReleaseError::Json(_))
+    ));
+    assert!(matches!(
+        parse_releases(b"null"),
+        Err(ReleaseError::Json(_))
+    ));
+    // Выбранный релиз без хэша или с чужой ссылкой — ошибка, а не молчаливый откат на старый.
+    let no_hash = r#"{"tag_name":"1.10.5","assets":[{"name":"zapret-discord-youtube-1.10.5.zip","browser_download_url":"https://github.com/Flowseal/zapret-discord-youtube/releases/download/1.10.5/zapret-discord-youtube-1.10.5.zip"}]}"#;
+    let json = list(&[no_hash.to_owned(), entry("1.10.4", false, false)]);
+    assert_eq!(parse_releases(&json), Err(ReleaseError::NoHash));
+    let foreign = r#"{"tag_name":"1.10.5","assets":[{"name":"z.zip","browser_download_url":"https://evil.example/z.zip","digest":"sha256:291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34"}]}"#;
+    let json = list(&[foreign.to_owned(), entry("1.10.4", false, false)]);
+    assert_eq!(parse_releases(&json), Err(ReleaseError::NoZip));
+}
+
+/// Версия следующей линии идёт в окно — чужой текст туда не попадает.
+#[test]
+fn next_line_tag_is_sanitized() {
+    let json = |tag: &str| {
+        list(&[
+            format!(r#"{{"tag_name":"{tag}","prerelease":true,"assets":[]}}"#),
+            entry("1.10.4", false, false),
+        ])
+    };
+    assert_eq!(
+        parse_releases(&json("2.0.0-rc2"))
+            .unwrap()
+            .newer_line
+            .as_deref(),
+        Some("2.0.0-rc2")
+    );
+    let long = format!("2.{}", "0".repeat(40));
+    for bad in ["2.0.0 <b>x</b>", "2.0.0\\n--debug", long.as_str()] {
+        assert_eq!(
+            parse_releases(&json(bad)).unwrap().newer_line,
+            None,
+            "{bad}"
+        );
+    }
+    // Тег без номера линии (`nightly`, `99999999999999999999`) — не линия.
+    for odd in ["nightly", "99999999999999999999.0"] {
+        assert_eq!(
+            parse_releases(&json(odd)).unwrap().newer_line,
+            None,
+            "{odd}"
+        );
+    }
+}
+
 #[test]
 fn domains() {
     assert!(valid_domain("rr1---sn-abc.googlevideo.com"));
