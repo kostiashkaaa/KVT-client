@@ -33,7 +33,7 @@ pub use report::{
     SpoofKind, Tone, Via,
 };
 pub use resolvers::{
-    in_nets, resolver, title_text, Endpoint, Resolver, CLOUDFLARE_NETS, RESOLVERS, SPOOF_DOMAINS,
-    WHOAMI,
+    in_nets, is_localhost_name, is_public_ip, resolver, title_text, Endpoint, Resolver,
+    CLOUDFLARE_NETS, RESOLVERS, SPOOF_DOMAINS, WHOAMI,
 };
 pub use wire::Answer;

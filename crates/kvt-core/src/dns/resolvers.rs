@@ -205,3 +205,32 @@ pub(super) fn is_bogon(ip: Ipv4Addr) -> bool {
         || (o[0] == 198 && (18..20).contains(&o[1]))
         || o[0] >= 240
 }
+
+/// Адрес из публичных сетей: без `0.0.0.0`, loopback, частных подсетей RFC 1918,
+/// link-local, multicast, broadcast, IPv6 ULA и IPv4-отображённых вариантов `::ffff:…`.
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    let public_v4 = |v4: Ipv4Addr| {
+        !v4.is_unspecified()
+            && !v4.is_loopback()
+            && !v4.is_multicast()
+            && !v4.is_broadcast()
+            && !v4.is_private()
+            && !v4.is_link_local()
+    };
+    match ip {
+        std::net::IpAddr::V4(v4) => public_v4(v4),
+        std::net::IpAddr::V6(v6) => {
+            !v6.is_unspecified()
+                && !v6.is_loopback()
+                && !v6.is_multicast()
+                && !v6.is_unicast_link_local()
+                && !v6.is_unique_local()
+                && v6.to_ipv4_mapped().is_none_or(public_v4)
+        }
+    }
+}
+
+pub fn is_localhost_name(domain: &str) -> bool {
+    let d = domain.trim().trim_end_matches('.');
+    d.eq_ignore_ascii_case("localhost") || d.to_ascii_lowercase().ends_with(".localhost")
+}

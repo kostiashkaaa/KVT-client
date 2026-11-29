@@ -69,7 +69,7 @@ impl TryFrom<&str> for Target {
             return Err(bad());
         }
         if crate::zapret::valid_domain(&host)
-            && !is_localhost(&host)
+            && !crate::dns::is_localhost_name(&host)
             // Домен сайта — с точкой и буквенной последней меткой: «1.2.3» и
             // имена без TLD — это не сайт, а что-то в чужой или своей сети.
             && host.rsplit('.').next().is_some_and(|tld| tld.chars().next().is_some_and(|c| c.is_ascii_alphabetic()))
@@ -77,26 +77,11 @@ impl TryFrom<&str> for Target {
             return Ok(Target(host));
         }
         match host.parse::<Ipv4Addr>() {
-            Ok(ip) if !local_v4(ip) => Ok(Target(host)),
+            Ok(ip) if crate::dns::is_public_ip(std::net::IpAddr::V4(ip)) => Ok(Target(host)),
             Ok(_) => Err(local()),
             Err(_) => Err(bad()),
         }
     }
-}
-
-/// Адрес этого компьютера или локальной сети: просить окно сходить туда нечего.
-/// Те же признаки, что у отказа локальных ссылок в `fetch` (окно).
-fn local_v4(v4: Ipv4Addr) -> bool {
-    v4.is_loopback()
-        || v4.is_link_local()
-        || v4.is_private()
-        || v4.is_unspecified()
-        || v4.is_broadcast()
-        || v4.is_multicast()
-}
-
-fn is_localhost(domain: &str) -> bool {
-    domain == "localhost" || domain.ends_with(".localhost")
 }
 
 impl Target {

@@ -214,26 +214,10 @@ impl Supervisor {
 }
 
 /// Адрес из публичных сетей: частные (`is_private`), link-local, unique local и
-/// служебные (0.0.0.0, multicast, broadcast) тестовому ядру не открываются —
+/// служебные (0.0.0.0, multicast, broadcast, `::ffff:…`) тестовому ядру не открываются —
 /// kill switch пропускает их сам, а VPN-сервер в частных сетях не живёт.
 fn global_address(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            !v4.is_unspecified()
-                && !v4.is_loopback()
-                && !v4.is_multicast()
-                && !v4.is_broadcast()
-                && !v4.is_private()
-                && !v4.is_link_local()
-        }
-        std::net::IpAddr::V6(v6) => {
-            !v6.is_unspecified()
-                && !v6.is_loopback()
-                && !v6.is_multicast()
-                && !v6.is_unicast_link_local()
-                && !v6.is_unique_local()
-        }
-    }
+    kvt_core::dns::is_public_ip(ip)
 }
 
 #[cfg(test)]
@@ -262,6 +246,8 @@ mod tests {
             "fe80::1",
             "fc00::1",
             "ff02::1",
+            "::ffff:127.0.0.1",
+            "::ffff:192.168.1.1",
         ];
         for ip in ok {
             assert!(

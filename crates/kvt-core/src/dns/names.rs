@@ -121,10 +121,10 @@ fn normalize(host: &str) -> String {
 }
 
 /// Адреса, по которым пинговать нечего: так резолверы с фильтрами отвечают на
-/// заблокированные имена, а `127.0.0.1` «ответил» бы за любой сервер.
+/// заблокированные имена, а `127.0.0.1` или адрес из LAN «ответил» бы внутри сети.
 fn usable(ips: impl IntoIterator<Item = IpAddr>) -> Vec<IpAddr> {
     ips.into_iter()
-        .filter(|ip| !ip.is_unspecified() && !ip.is_loopback())
+        .filter(|ip| super::is_public_ip(*ip))
         .collect()
 }
 
@@ -677,8 +677,17 @@ mod tests {
         let ips = usable([
             IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             IpAddr::V4(Ipv4Addr::LOCALHOST),
+            "127.0.0.2".parse().unwrap(),
+            "10.0.0.1".parse().unwrap(),
+            "172.16.1.2".parse().unwrap(),
+            "192.168.1.2".parse().unwrap(),
+            "169.254.169.254".parse().unwrap(),
             "::".parse().unwrap(),
             "::1".parse().unwrap(),
+            "fe80::1".parse().unwrap(),
+            "fc00::1".parse().unwrap(),
+            "::ffff:127.0.0.1".parse().unwrap(),
+            "::ffff:192.168.1.1".parse().unwrap(),
             SERVER,
         ]);
         assert_eq!(ips, [SERVER]);

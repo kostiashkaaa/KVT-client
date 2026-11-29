@@ -319,19 +319,16 @@ fn ping_budget(count: usize, now: Instant) -> bool {
 /// Порты RPC, NetBIOS и SMB: VPN-серверов на них не бывает.
 const NOT_SERVER_PORTS: [u16; 6] = [0, 135, 137, 138, 139, 445];
 
-/// Похоже на VPN-сервер: не служебный порт и не служебный адрес (loopback,
-/// 0.0.0.0, multicast, broadcast). Имя проверяется после DoH самим подключением.
+/// Похоже на VPN-сервер: не служебный порт, не локальная сеть и только публичные адреса.
+/// Доменные имена дополнительно проверяются после DoH-резолвинга в `names::resolve`.
 fn pingable(t: &PingTarget) -> bool {
     if NOT_SERVER_PORTS.contains(&t.port) {
         return false;
     }
-    let host = t.host.trim_start_matches('[').trim_end_matches(']');
+    let host = t.host.trim().trim_start_matches('[').trim_end_matches(']');
     match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => {
-            !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast())
-        }
-        Ok(IpAddr::V6(ip)) => !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast()),
-        Err(_) => !host.eq_ignore_ascii_case("localhost"),
+        Ok(ip) => kvt_core::dns::is_public_ip(ip),
+        Err(_) => !host.is_empty() && !kvt_core::dns::is_localhost_name(host),
     }
 }
 
@@ -439,7 +436,12 @@ async fn fallback(host: &str, port: u16, kill_switch: bool) -> Vec<IpAddr> {
     .await
     .ok()
     .and_then(Result::ok)
-    .map(|addrs| addrs.map(|a| a.ip()).collect())
+    .map(|addrs| {
+        addrs
+            .map(|a| a.ip())
+            .filter(|ip| kvt_core::dns::is_public_ip(*ip))
+            .collect()
+    })
     .unwrap_or_default();
     found.sort();
     found.dedup();
@@ -624,11 +626,19 @@ mod tests {
         assert!(!pingable(&t("vpn.example.com", 445)));
         assert!(!pingable(&t("203.0.113.5", 0)));
         assert!(!pingable(&t("127.0.0.1", 443)));
+        assert!(!pingable(&t("10.0.0.1", 443)));
+        assert!(!pingable(&t("172.16.0.1", 443)));
+        assert!(!pingable(&t("192.168.1.1", 443)));
+        assert!(!pingable(&t("169.254.169.254", 443)));
         assert!(!pingable(&t("[::1]", 443)));
+        assert!(!pingable(&t("[fe80::1]", 443)));
+        assert!(!pingable(&t("[fc00::1]", 443)));
+        assert!(!pingable(&t("[::ffff:127.0.0.1]", 443)));
         assert!(!pingable(&t("0.0.0.0", 443)));
         assert!(!pingable(&t("255.255.255.255", 443)));
         assert!(!pingable(&t("224.0.0.1", 443)));
         assert!(!pingable(&t("LOCALHOST", 443)));
+        assert!(!pingable(&t("foo.localhost.", 443)));
     }
 
     #[test]

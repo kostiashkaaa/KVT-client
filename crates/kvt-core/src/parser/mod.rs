@@ -369,7 +369,24 @@ fn dedup_key(s: &Server) -> String {
 
 fn is_info_entry(s: &Server) -> bool {
     let addr = s.address.trim_matches(['[', ']']);
-    matches!(addr, "0.0.0.0" | "127.0.0.1" | "::" | "::1" | "localhost") || s.port <= 1
+    let placeholder_v4 = |v4: std::net::Ipv4Addr| {
+        v4.is_unspecified()
+            || v4.is_loopback()
+            || v4.is_link_local()
+            || v4.is_multicast()
+            || v4.is_broadcast()
+    };
+    let placeholder_ip = addr.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+        std::net::IpAddr::V4(v4) => placeholder_v4(v4),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || v6.is_unicast_link_local()
+                || v6.to_ipv4_mapped().is_some_and(placeholder_v4)
+        }
+    });
+    placeholder_ip || crate::dns::is_localhost_name(addr) || s.port <= 1
 }
 
 /// base64 в любом из четырёх распространённых вариантов, пробелы и переводы строк игнорируются.
@@ -794,10 +811,24 @@ mod tests {
 
     #[test]
     fn info_entries_are_not_servers() {
-        let body = "trojan://x@0.0.0.0:1#%D0%9E%D1%81%D1%82%D0%B0%D0%BB%D0%BE%D1%81%D1%8C%2010%20%D0%93%D0%91";
+        let body = "\
+            trojan://x@0.0.0.0:1#%D0%9E%D1%81%D1%82%D0%B0%D0%BB%D0%BE%D1%81%D1%8C%2010%20%D0%93%D0%91\n\
+            trojan://x@127.0.0.2:443#Loopback\n\
+            trojan://x@[::ffff:127.0.0.1]:443#MappedLoop\n\
+            trojan://x@169.254.169.254:443#Meta\n\
+            trojan://x@sub.localhost:443#SubLocal\n";
         let c = parse_subscription_body(body);
         assert!(c.servers.is_empty());
-        assert_eq!(c.info, vec!["Осталось 10 ГБ".to_owned()]);
+        assert_eq!(
+            c.info,
+            vec![
+                "Осталось 10 ГБ",
+                "Loopback",
+                "MappedLoop",
+                "Meta",
+                "SubLocal",
+            ]
+        );
     }
 
     #[test]

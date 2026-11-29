@@ -229,31 +229,18 @@ fn check_target(url: &Url) -> Result<(), FetchError> {
     // Подписка с этого компьютера или из локальной сети — не запрашиваем:
     // наружу окно такие адреса не спрашивает.
     match url.host() {
-        Some(url::Host::Ipv4(v4)) if local_v4(v4) => Err(FetchError::LocalNetwork),
-        Some(url::Host::Ipv6(v6)) if local_v6(v6) => Err(FetchError::LocalNetwork),
-        Some(url::Host::Domain(d)) if is_localhost(d) => Err(FetchError::LocalNetwork),
+        Some(url::Host::Ipv4(v4)) if !kvt_core::dns::is_public_ip(std::net::IpAddr::V4(v4)) => {
+            Err(FetchError::LocalNetwork)
+        }
+        Some(url::Host::Ipv6(v6)) if !kvt_core::dns::is_public_ip(std::net::IpAddr::V6(v6)) => {
+            Err(FetchError::LocalNetwork)
+        }
+        Some(url::Host::Domain(d)) if kvt_core::dns::is_localhost_name(d) => {
+            Err(FetchError::LocalNetwork)
+        }
         None => Err(FetchError::NoHost),
         _ => Ok(()),
     }
-}
-
-/// Адрес этого компьютера или локальной сети (по записи в самой ссылке,
-/// до всякого DNS): подписки там не бывает, а просить окно сходить туда нечего.
-fn local_v4(v4: std::net::Ipv4Addr) -> bool {
-    v4.is_loopback() || v4.is_link_local() || v4.is_private() || v4.is_unspecified()
-}
-
-fn local_v6(v6: std::net::Ipv6Addr) -> bool {
-    v6.is_loopback()
-        || v6.is_unicast_link_local()
-        || v6.is_unique_local()
-        || v6.is_unspecified()
-        // IPv4-отображённые адреса — это те же адреса IPv4.
-        || v6.to_ipv4_mapped().is_some_and(local_v4)
-}
-
-fn is_localhost(domain: &str) -> bool {
-    domain.eq_ignore_ascii_case("localhost") || domain.to_ascii_lowercase().ends_with(".localhost")
 }
 
 /// Проверка лимитов NetGovernor до сетевого запроса.

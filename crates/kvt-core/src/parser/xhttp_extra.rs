@@ -160,6 +160,24 @@ fn xhttp_fields(src: &Value, out: &mut Map<String, Value>) {
     }
 }
 
+fn valid_download_address(address: &str) -> bool {
+    if address.starts_with('[') || address.ends_with(']') {
+        return address.starts_with('[')
+            && address.ends_with(']')
+            && address[1..address.len() - 1]
+                .parse::<std::net::Ipv6Addr>()
+                .is_ok();
+    }
+    if address.contains(['[', ']']) {
+        return false;
+    }
+    address.parse::<std::net::IpAddr>().is_ok()
+        || matches!(
+            url::Host::parse(address),
+            Ok(url::Host::Domain(d)) if crate::zapret::valid_domain(&d)
+        )
+}
+
 /// `downloadSettings`: только XHTTP по TLS, REALITY или без шифрования.
 fn download(src: &Value) -> Result<Value, ParseError> {
     let mut out = Map::new();
@@ -167,10 +185,7 @@ fn download(src: &Value) -> Result<Value, ParseError> {
         .get("address")
         .and_then(Value::as_str)
         .filter(|a| !a.is_empty() && a.len() <= 253)
-        .filter(|a| {
-            a.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-:_[]".contains(&b))
-        })
+        .filter(|a| valid_download_address(a))
         .ok_or(bad(crate::i18n::tr(
             "у downloadSettings нет адреса",
             "downloadSettings has no address",
@@ -352,6 +367,10 @@ mod tests {
         for d in [
             json!({ "port": 443 }),
             json!({ "address": "a b", "port": 443 }),
+            json!({ "address": "...", "port": 443 }),
+            json!({ "address": ":::", "port": 443 }),
+            json!({ "address": "[2001:db8::1", "port": 443 }),
+            json!({ "address": "dl..example.com", "port": 443 }),
             json!({ "address": "dl.example.com", "port": 70000 }),
             json!({ "address": "dl.example.com", "port": 443, "network": "ws" }),
             json!({ "address": "dl.example.com", "port": 443, "security": "xtls" }),

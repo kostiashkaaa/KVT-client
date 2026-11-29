@@ -138,7 +138,7 @@ async fn probe(host: &str, path: Path) -> sitecheck::Verdict {
     // него закрыт). Для «напрямую» это не меняет вердикта: режут путь, а не адрес.
     let addrs: Vec<std::net::SocketAddr> = match tokio::net::lookup_host((host, 443)).await {
         Ok(all) => all
-            .filter(|a| src.is_none() || a.is_ipv4())
+            .filter(|a| kvt_core::dns::is_public_ip(a.ip()) && (src.is_none() || a.is_ipv4()))
             .take(MAX_ADDRS)
             .collect(),
         Err(_) => Vec::new(),
