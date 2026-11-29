@@ -27,17 +27,40 @@ impl Owner {
 
     /// Пускать ли команду `client` при статусе `status`. Запуск от того, кого
     /// пустили, делает его владельцем.
+    #[cfg(test)]
     pub fn admit(&self, client: &User, status: &ServiceStatus, request: &Request) -> bool {
+        self.admit_with(client, || status.clone(), request, || {})
+    }
+
+    /// Проверяет права под блокировкой `Owner` и сразу выполняет `on_admit` при допуске
+    /// (например, переводит снимок в `Connecting`, не оставляя окна гонки).
+    pub fn admit_with(
+        &self,
+        client: &User,
+        status: impl FnOnce() -> ServiceStatus,
+        request: &Request,
+        on_admit: impl FnOnce(),
+    ) -> bool {
         let Ok(mut owner) = self.0.lock() else {
             return client.admin || harmless(request);
         };
-        if !permits(owner.as_deref(), busy(status), client, request) {
+        let status = status();
+        if !permits(owner.as_deref(), busy(&status), client, request) {
             return false;
         }
         if matches!(request, Request::Connect(_) | Request::StartZapret(_)) {
             *owner = Some(client.sid.clone());
         }
+        on_admit();
         true
+    }
+
+    /// Повторная проверка прав без смены владельца (уже под блокировкой состояния).
+    pub fn allows(&self, client: &User, status: &ServiceStatus, request: &Request) -> bool {
+        let Ok(owner) = self.0.lock() else {
+            return client.admin || harmless(request);
+        };
+        permits(owner.as_deref(), busy(status), client, request)
     }
 }
 

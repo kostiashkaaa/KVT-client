@@ -107,6 +107,16 @@ impl State {
         self.supervisor.shared()
     }
 
+    pub fn status(&self) -> &ServiceStatus {
+        &self.status
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_status(mut self, status: ServiceStatus) -> Self {
+        self.status = status;
+        self
+    }
+
     /// Ядро сообщило об ошибке, после которой положено переподключиться.
     pub fn reconnect_pending(&self) -> bool {
         self.supervisor.reconnect_pending()

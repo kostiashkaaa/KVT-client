@@ -60,8 +60,8 @@ const W_BLOCK: u8 = 0;
 /// отдала бы реальный IP и NetNTLM-хэш.
 const SMB_PORTS: [u16; 5] = [135, 137, 138, 139, 445];
 
-/// DNS и DNS-over-TLS.
-const DNS_PORTS: [u16; 2] = [53, 853];
+/// DNS, DNS-over-TLS и локальные multicast-протоколы разрешения имён (mDNS, LLMNR).
+const DNS_PORTS: [u16; 4] = [53, 853, 5353, 5355];
 
 /// Слои установления соединения: (слой, IPv6, входящее).
 const LAYERS: [(GUID, bool, bool); 4] = [

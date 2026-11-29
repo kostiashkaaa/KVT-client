@@ -147,3 +147,20 @@ fn dns_guard_blocks_ipv6_without_tun_ipv6() {
     drop(guard);
     assert!(connects(V6), "после выключения IPv6 должен работать");
 }
+
+#[test]
+fn sublayer_guids_are_unique_across_rapid_calls() {
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..1000 {
+        let g = super::conditions::random_guid();
+        assert!(seen.insert((g.data1, g.data2, g.data3, g.data4)));
+    }
+}
+
+#[test]
+fn dns_ports_cover_local_multicast_name_resolution() {
+    assert!(DNS_PORTS.contains(&53));
+    assert!(DNS_PORTS.contains(&853));
+    assert!(DNS_PORTS.contains(&5353));
+    assert!(DNS_PORTS.contains(&5355));
+}

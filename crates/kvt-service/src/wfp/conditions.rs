@@ -88,9 +88,13 @@ pub(super) fn udp() -> FWPM_FILTER_CONDITION0 {
 }
 
 pub(super) fn random_guid() -> GUID {
+    // 32-битный счётчик в битах 64..95 не пересекается с наносекундами (0..61 до XXV века)
+    // и PID (96..127): последовательные вызовы в одном тике часов не столкнутся.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let seq = u128::from(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    GUID::from_u128(nanos ^ (u128::from(std::process::id()) << 96))
+    GUID::from_u128(nanos ^ (seq << 64) ^ (u128::from(std::process::id()) << 96))
 }

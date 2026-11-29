@@ -26,11 +26,12 @@ use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::sync::{watch, Mutex};
 
 pub async fn serve(
-    state: State,
+    mut state: State,
     restored_owner: Option<String>,
     mut shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let shared = state.shared();
+    let snapshot = initial_snapshot(&mut state);
     let state = Arc::new(Mutex::new(state));
     let allowed_dir = std::env::current_exe()?
         .parent()
@@ -46,10 +47,6 @@ pub async fn serve(
              пока KVT не переустановят"
         );
     }
-    let snapshot = Arc::new(std::sync::Mutex::new(Response::Status {
-        status: ServiceStatus::Disconnected,
-        session: None,
-    }));
     let cancel: Cancel = Arc::new(watch::channel(0).0);
     let reconnecting = Arc::new(AtomicBool::new(false));
     // SID из отметки kill switch (сбой службы): пока интернет закрыт, управлять им
@@ -221,10 +218,50 @@ fn normalize(p: &Path) -> PathBuf {
 /// трей и автопереключение висели бы до её конца, а «Подключение…» не было бы видно.
 type Snapshot = Arc<std::sync::Mutex<Response>>;
 
+/// Стартовый снимок совпадает с реальным состоянием (включая kill switch,
+/// восстановленный после сбоя): до первого запроса `Status` чужой пользователь не
+/// сможет снять защиту по устаревшему `Disconnected`.
+fn initial_snapshot(state: &mut State) -> Snapshot {
+    Arc::new(std::sync::Mutex::new(state.status_response()))
+}
+
+fn snapshot_status(snapshot: &Snapshot) -> ServiceStatus {
+    match snapshot.lock().as_deref() {
+        Ok(Response::Status { status, .. }) => status.clone(),
+        _ => ServiceStatus::Connecting,
+    }
+}
+
 fn set_snapshot(snapshot: &Snapshot, response: Response) {
     if let Ok(mut s) = snapshot.lock() {
         *s = response;
     }
+}
+
+fn set_connecting(snapshot: &Snapshot) {
+    set_snapshot(
+        snapshot,
+        Response::Status {
+            status: ServiceStatus::Connecting,
+            session: None,
+        },
+    );
+}
+
+/// Проверяет права и для запуска (`Connect`/`StartZapret`) сразу переводит снимок в
+/// `Connecting` под той же блокировкой `Owner`, чтобы конкурентный клиент не проскочил.
+fn admit_client(owner: &Owner, snapshot: &Snapshot, user: &win::User, request: &Request) -> bool {
+    let starts = matches!(request, Request::Connect(_) | Request::StartZapret(_));
+    owner.admit_with(
+        user,
+        || snapshot_status(snapshot),
+        request,
+        || {
+            if starts {
+                set_connecting(snapshot);
+            }
+        },
+    )
 }
 
 /// Счётчик команд «Отключить»: запуск следит, не выросло ли число с его прихода.
@@ -252,24 +289,6 @@ impl Context {
         async move {
             // Ошибка — отправитель закрыт, служба останавливается.
             let _ = cancelled.wait_for(|n| *n != issued).await;
-        }
-    }
-
-    fn connecting(&self) {
-        set_snapshot(
-            &self.snapshot,
-            Response::Status {
-                status: ServiceStatus::Connecting,
-                session: None,
-            },
-        );
-    }
-
-    /// Последний известный статус; не разобран — считаем, что идёт запуск.
-    fn last_status(&self) -> ServiceStatus {
-        match self.snapshot.lock().as_deref() {
-            Ok(Response::Status { status, .. }) => status.clone(),
-            _ => ServiceStatus::Connecting,
         }
     }
 
@@ -307,7 +326,7 @@ async fn handle_client(mut pipe: NamedPipeServer, ctx: Context) -> anyhow::Resul
                 );
                 handler::version_error()
             }
-            Ok(request) if !ctx.owner.admit(&ctx.user, &ctx.last_status(), &request) => {
+            Ok(request) if !admit_client(&ctx.owner, &ctx.snapshot, &ctx.user, &request) => {
                 tracing::warn!("команда другого пользователя Windows отклонена: VPN включил не он");
                 access::refusal()
             }
@@ -384,7 +403,7 @@ fn spawn_reconnect(ctx: &Context) {
     let ctx = ctx.clone();
     tokio::spawn(async move {
         let mut guard = ctx.state.lock().await;
-        ctx.connecting();
+        set_connecting(&ctx.snapshot);
         handler::reconnect_or_cancel(&mut guard, cancelled).await;
         set_snapshot(&ctx.snapshot, guard.status_response());
         ctx.reconnecting.store(false, Ordering::Release);
@@ -397,6 +416,15 @@ async fn zapret_update(ctx: &Context) -> Response {
     match handler::fetch_zapret_update(&ctx.shared, ctx.vpn_running()).await {
         Ok(prepared) => {
             let mut guard = ctx.state.lock().await;
+            // За время загрузки архива другой пользователь мог подключить VPN: чужое
+            // подключение не останавливаем.
+            if !ctx
+                .owner
+                .allows(&ctx.user, guard.status(), &Request::ZapretUpdate)
+            {
+                tracing::warn!("обновление zapret отклонено: за время загрузки служба занята другим пользователем");
+                return access::refusal();
+            }
             let response = handler::install_zapret(&mut guard, Some(prepared)).await;
             set_snapshot(&ctx.snapshot, guard.status_response());
             response
@@ -408,9 +436,6 @@ async fn zapret_update(ctx: &Context) -> Response {
 /// Команды, которым нужно состояние: запуск, остановка, переустановка zapret.
 async fn locked(ctx: &Context, request: Request) -> Response {
     let starts = matches!(request, Request::Connect(_) | Request::StartZapret(_));
-    if starts {
-        ctx.connecting();
-    }
     // «Отключить» прерывает запуск и переподключение, начатые до него, — ещё до
     // блокировки, которую они держат. Запуск, пришедший позже, не отменяется.
     if matches!(request, Request::Disconnect) {
@@ -418,6 +443,13 @@ async fn locked(ctx: &Context, request: Request) -> Response {
     }
     let cancelled = ctx.cancelled();
     let mut guard = ctx.state.lock().await;
+    if !ctx.owner.allows(&ctx.user, guard.status(), &request) {
+        if starts {
+            set_snapshot(&ctx.snapshot, guard.status_response());
+        }
+        tracing::warn!("команда под блокировкой отклонена: владелец сеанса сменился");
+        return access::refusal();
+    }
     let response = if starts {
         handler::handle_or_cancel(&mut guard, request, cancelled).await
     } else {
@@ -468,5 +500,87 @@ mod tests {
         assert!(served(&hello, false), "Hello должен приниматься первым");
         assert!(!served(&Request::NetLog, false), "команда до Hello — отказ");
         assert!(served(&Request::NetLog, true), "после Hello — обслуживание");
+    }
+
+    fn user(sid: &str, admin: bool) -> win::User {
+        win::User {
+            sid: sid.into(),
+            admin,
+        }
+    }
+
+    fn start_zapret() -> Request {
+        Request::StartZapret(Box::new(
+            serde_json::from_str(r#"{"strategy":"general"}"#).unwrap(),
+        ))
+    }
+
+    /// После сбоя службы с активным kill switch стартовый снимок сразу `Failed { blocked: true }`:
+    /// до первого опроса `Status` другой локальный пользователь не снимет защиту.
+    #[test]
+    fn restored_kill_switch_blocks_other_users_before_first_status() {
+        let tmp = std::env::temp_dir().join("kvt-pipe-test");
+        let sup = crate::supervisor::Supervisor::new(crate::supervisor::Paths {
+            cores: tmp.clone(),
+            rules: tmp.clone(),
+            run: tmp.clone(),
+            zapret: tmp.clone(),
+            zapret_lists: tmp.clone(),
+            zapret_update: tmp,
+        });
+        let mut st = State::new(sup).with_status(ServiceStatus::Failed {
+            reason: String::new(),
+            blocked: true,
+        });
+        let snapshot = initial_snapshot(&mut st);
+        let owner = Owner::restored(Some("S-1-5-21-1".into()));
+        let (alice, bob, admin) = (
+            user("S-1-5-21-1", false),
+            user("S-1-5-21-2", false),
+            user("S-1-5-21-3", true),
+        );
+
+        assert!(!admit_client(&owner, &snapshot, &bob, &Request::Disconnect));
+        assert!(!admit_client(&owner, &snapshot, &bob, &Request::NetLog));
+        assert!(!admit_client(&owner, &snapshot, &bob, &start_zapret()));
+        assert!(admit_client(
+            &owner,
+            &snapshot,
+            &alice,
+            &Request::Disconnect
+        ));
+        assert!(admit_client(
+            &owner,
+            &snapshot,
+            &admin,
+            &Request::Disconnect
+        ));
+    }
+
+    /// Допуск запуска сразу переводит снимок в `Connecting` под той же блокировкой `Owner`,
+    /// поэтому конкурентный запрос другого пользователя не проходит до взятия `state.lock()`.
+    #[test]
+    fn admit_client_sets_connecting_atomically() {
+        let snapshot = Arc::new(std::sync::Mutex::new(Response::Status {
+            status: ServiceStatus::Disconnected,
+            session: None,
+        }));
+        let owner = Owner::default();
+        let (alice, bob) = (user("S-1-5-21-1", false), user("S-1-5-21-2", false));
+
+        assert!(admit_client(&owner, &snapshot, &alice, &start_zapret()));
+        assert_eq!(snapshot_status(&snapshot), ServiceStatus::Connecting);
+        assert!(!admit_client(&owner, &snapshot, &bob, &start_zapret()));
+        assert!(!admit_client(&owner, &snapshot, &bob, &Request::Disconnect));
+
+        // И повторная проверка `allows` под блокировкой состояния после начала VPN другим
+        // пользователем отсекает запоздавший `ZapretUpdate`.
+        assert!(!owner.allows(
+            &bob,
+            &ServiceStatus::Zapret {
+                strategy: "general".into(),
+            },
+            &Request::ZapretUpdate
+        ));
     }
 }
