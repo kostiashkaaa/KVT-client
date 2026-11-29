@@ -98,7 +98,7 @@ fn listening_ports(netstat: &str) -> Vec<(u16, u32)> {
 }
 
 fn command_output(program: &str, args: &[&str]) -> String {
-    std::process::Command::new(program)
+    std::process::Command::new(crate::system_exe(program))
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -108,7 +108,7 @@ fn command_output(program: &str, args: &[&str]) -> String {
 
 /// PID → имя процесса по `tasklist /FO CSV /NH`.
 fn process_names() -> HashMap<u32, String> {
-    command_output("tasklist", &["/FO", "CSV", "/NH"])
+    command_output("tasklist.exe", &["/FO", "CSV", "/NH"])
         .lines()
         .filter_map(|line| {
             let mut fields = line.split("\",\"").map(|f| f.trim_matches('"'));
@@ -136,8 +136,8 @@ async fn is_open_socks5(port: u16) -> bool {
 
 async fn open_proxies() -> Vec<OpenProxy> {
     let ports = tokio::task::spawn_blocking(|| {
-        let netstat = command_output("netstat", &["-ano", "-p", "TCP"])
-            + &command_output("netstat", &["-ano", "-p", "TCPv6"]);
+        let netstat = command_output("netstat.exe", &["-ano", "-p", "TCP"])
+            + &command_output("netstat.exe", &["-ano", "-p", "TCPv6"]);
         listening_ports(&netstat)
     })
     .await

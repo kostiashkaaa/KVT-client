@@ -72,6 +72,18 @@ use view::*;
 /// Для мест без `AppHandle` под рукой (статус службы спрашивают отовсюду).
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
+/// Системные утилиты Windows запускаем только по абсолютному пути из `SystemRoot`:
+/// запуск по короткому имени сначала ищет файл рядом с `kvt.exe` и в `PATH`.
+pub(crate) fn system_exe(name: &str) -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    match name {
+        "powershell.exe" => root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        _ => root.join("System32").join(name),
+    }
+}
+
 /// Первый запуск установленного KVT включает автозапуск («включён после установки»).
 /// Установщик этого не делает: он работает от администратора, и `HKCU` у него может
 /// оказаться чужим. Сборка для разработки автозапуск не трогает.
@@ -235,4 +247,18 @@ fn main() {
             api.prevent_exit();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn system_exe_resolves_inside_system32() {
+        let cmd = super::system_exe("cmd.exe");
+        assert!(cmd.ends_with(r"System32\cmd.exe"), "{cmd:?}");
+        let ps = super::system_exe("powershell.exe");
+        assert!(
+            ps.ends_with(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            "{ps:?}"
+        );
+    }
 }

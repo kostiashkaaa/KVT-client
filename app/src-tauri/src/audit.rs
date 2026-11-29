@@ -2,7 +2,7 @@
 //! исправления выполняются по кнопке: свои — здесь, с правами пользователя,
 //! остальные — службой (`Request::AuditFix`).
 
-use crate::service_client;
+use crate::{service_client, system_exe};
 use kvt_core::audit::{self, Finding, Fix, OwnDirs};
 use kvt_core::ipc::{Request, Response};
 use serde::Serialize;
@@ -13,19 +13,6 @@ use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const INTERNET_SETTINGS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-
-/// Системные программы — только по абсолютному пути: запуск по имени нашёл бы
-/// файл раньше всего рядом с `kvt.exe`, а каталог разработки доступен на запись.
-/// PowerShell лежит не в `System32`, а в `WindowsPowerShell\v1.0`.
-fn system_exe(name: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    match name {
-        "powershell.exe" => root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-        _ => root.join("System32").join(name),
-    }
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

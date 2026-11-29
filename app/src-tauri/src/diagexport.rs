@@ -160,9 +160,11 @@ async fn collect(state: &AppState) -> Vec<DiagFile> {
 }
 
 fn os_version() -> String {
+    use std::os::windows::process::CommandExt as _;
     // `ver` есть в любой Windows и ничего не меняет.
-    std::process::Command::new("cmd")
+    std::process::Command::new(crate::system_exe("cmd.exe"))
         .args(["/c", "ver"])
+        .creation_flags(0x0800_0000)
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())

@@ -8,15 +8,15 @@ use super::*;
 /// Программы, которые, по опыту Flowseal, мешают zapret.
 pub(super) fn interferers() -> Vec<String> {
     let run = |program: &str, args: &[&str]| {
-        std::process::Command::new(program)
+        std::process::Command::new(crate::system_exe(program))
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
             .unwrap_or_default()
     };
-    let tasks = run("tasklist", &["/FO", "CSV", "/NH"]);
-    let services = run("sc", &["query"]);
+    let tasks = run("tasklist.exe", &["/FO", "CSV", "/NH"]);
+    let services = run("sc.exe", &["query"]);
     let mut out = Vec::new();
     if tasks.contains("\"adguardsvc.exe\"") {
         out.push(
@@ -80,7 +80,7 @@ pub(super) fn interferers() -> Vec<String> {
 
 /// Системный прокси: браузер пойдёт через него, а не через zapret.
 pub(super) fn system_proxy() -> Option<String> {
-    let out = std::process::Command::new("reg")
+    let out = std::process::Command::new(crate::system_exe("reg.exe"))
         .args([
             "query",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
@@ -100,7 +100,7 @@ pub(super) fn system_proxy() -> Option<String> {
 
 /// Включены ли TCP timestamps (`Get-NetTCPSetting` не зависит от языка Windows).
 pub(super) fn tcp_timestamps_enabled() -> Option<bool> {
-    let out = std::process::Command::new("powershell")
+    let out = std::process::Command::new(crate::system_exe("powershell.exe"))
         .args([
             "-NoProfile",
             "-NonInteractive",

@@ -298,7 +298,7 @@ mod tests {
             .unwrap();
         let client = open_raw(&name).unwrap();
         // Под администратором владелец — группа администраторов: проверять нечего.
-        let elevated = std::process::Command::new("net")
+        let elevated = std::process::Command::new(crate::system_exe("net.exe"))
             .arg("session")
             .output()
             .is_ok_and(|o| o.status.success());

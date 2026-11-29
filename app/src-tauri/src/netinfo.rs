@@ -275,7 +275,7 @@ fn gateway_mac(luid: u64, gateway: Ipv4Addr) -> Option<[u8; 6]> {
 /// Имя Wi-Fi из `netsh wlan show interfaces`. Без разрешения на геолокацию
 /// Windows 11 его не отдаёт — тогда `None`.
 fn wifi_name() -> Option<String> {
-    let out = std::process::Command::new("netsh")
+    let out = std::process::Command::new(crate::system_exe("netsh.exe"))
         .args(["wlan", "show", "interfaces"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
