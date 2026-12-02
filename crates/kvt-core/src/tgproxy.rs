@@ -16,7 +16,29 @@ pub const PORT: u16 = 1443;
 pub const DOMAINS_URL: &str =
     "https://raw.githubusercontent.com/Flowseal/tg-ws-proxy/refs/heads/main/.github/cfproxy-domains.txt";
 
-/// Запасной список — тот же, что встроен в tg-ws-proxy-rs 2.7.0 и в оригинал.
+/// Последний релиз прокси (`tg-ws-proxy-rs`): окно только сообщает, что есть новее.
+/// Сам исполняемый файл с сети не ставится — он закреплён по SHA-256 и приходит с KVT.
+pub const RELEASES_API: &str =
+    "https://api.github.com/repos/valnesfjord/tg-ws-proxy-rs/releases/latest";
+
+/// Версия из ответа GitHub (`v2.7.2` → `2.7.2`). Предварительный релиз, черновик и тег не
+/// из чисел и точек — `None`: чужой текст до окна не доходит.
+pub fn parse_release_version(json: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Raw {
+        tag_name: String,
+        #[serde(default)]
+        draft: bool,
+        #[serde(default)]
+        prerelease: bool,
+    }
+    let raw: Raw = serde_json::from_slice(json).ok()?;
+    let version = raw.tag_name.strip_prefix('v').unwrap_or(&raw.tag_name);
+    (!raw.draft && !raw.prerelease && crate::zapret::valid_version(version))
+        .then(|| version.to_owned())
+}
+
+/// Запасной список — тот же, что встроен в tg-ws-proxy-rs 2.7.2 и в оригинал.
 pub const FALLBACK_ENCODED: &[&str] = &[
     "virkgj.com",
     "vmmzovy.com",
@@ -219,6 +241,26 @@ mod tests {
         assert!(fallback
             .iter()
             .all(|d| d.ends_with(".co.uk") && crate::zapret::valid_domain(d)));
+    }
+
+    #[test]
+    fn release_version_from_github() {
+        let v = |json: &str| parse_release_version(json.as_bytes());
+        assert_eq!(v(r#"{"tag_name":"v2.7.2"}"#).as_deref(), Some("2.7.2"));
+        assert_eq!(
+            v(r#"{"tag_name":"2.8.0","assets":[]}"#).as_deref(),
+            Some("2.8.0")
+        );
+        // Черновик, предварительный релиз и чужой текст до окна не доходят.
+        assert_eq!(v(r#"{"tag_name":"v2.8.0","prerelease":true}"#), None);
+        assert_eq!(v(r#"{"tag_name":"v2.8.0","draft":true}"#), None);
+        assert_eq!(v(r#"{"tag_name":"v2.8.0-rc1"}"#), None);
+        assert_eq!(v(r#"{"tag_name":"../x"}"#), None);
+        assert_eq!(v(r#"{"tag_name":"v2.7.2 <b>"}"#), None);
+        assert_eq!(v(r#"{"tag_name":""}"#), None);
+        assert_eq!(v(r#"{"name":"no tag"}"#), None);
+        assert_eq!(v("[]"), None);
+        assert_eq!(v("<html>"), None);
     }
 
     #[test]

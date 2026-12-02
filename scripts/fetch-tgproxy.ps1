@@ -13,16 +13,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$version = '2.7.0'
+$version = '2.7.2'
 $archive = @{
     Url    = "https://github.com/valnesfjord/tg-ws-proxy-rs/releases/download/v$version/tg-ws-proxy-x86_64-pc-windows-gnu.zip"
-    Sha256 = '607bd2db7482e24db69fb22d1d9aebc8b2e9c4626458abdea125a9e13bafb311'
+    Sha256 = 'eeaa98e1fcba72de7db4f7d328ed8f79e6cb79d3fcafe45c90e5f42436f99546'
 }
 $license = @{
     Url    = "https://raw.githubusercontent.com/valnesfjord/tg-ws-proxy-rs/v$version/LICENSE"
     Sha256 = '161d23808f8995e969bf5ab7c67061e188419faea4ed9769325f8eab04360248'
 }
-$exeSha256 = '18917ecd9dcaeeec510483b90fbc7bc20c171838c6edfbc8d667e48a6801afad'
+$exeSha256 = '54b4c80efc3151d327e7ba5812bbd738f818993f5bb9fafb1a8a2d150b5f2a1e'
 
 function Get-Verified([string]$Url, [string]$Expected, [string]$OutFile) {
     Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing -TimeoutSec 120

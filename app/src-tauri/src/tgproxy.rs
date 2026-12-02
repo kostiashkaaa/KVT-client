@@ -12,16 +12,18 @@
 
 #![allow(unsafe_code)]
 
+mod net;
+
 use crate::{query_status, AppState};
 use kvt_core::ipc::ServiceStatus;
-use kvt_core::netlog::{self, Origin, Outcome, Purpose, Route};
+use kvt_core::netlog::Purpose;
 use kvt_core::tgproxy;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
-use tauri::{AppHandle, Manager};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager, State};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -29,8 +31,10 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 
-/// tg-ws-proxy-rs 2.7.0 (`scripts/fetch-tgproxy.ps1`).
-const EXE_SHA256: &str = "18917ecd9dcaeeec510483b90fbc7bc20c171838c6edfbc8d667e48a6801afad";
+/// tg-ws-proxy-rs 2.7.2 (`scripts/fetch-tgproxy.ps1`): версия и хэш меняются вместе —
+/// тест `pinned_version_matches_fetch_script` сверяет их со скриптом.
+const VERSION: &str = "2.7.2";
+const EXE_SHA256: &str = "54b4c80efc3151d327e7ba5812bbd738f818993f5bb9fafb1a8a2d150b5f2a1e";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Список доменов Cloudflare обновляется не чаще, чем раз в столько.
 const DOMAINS_TTL: Duration = Duration::from_secs(6 * 3600);
@@ -103,16 +107,41 @@ struct Inner {
 
 static INNER: tokio::sync::Mutex<Option<Inner>> = tokio::sync::Mutex::const_new(None);
 
-/// Домены Cloudflare: последние известные (из файла или сети) и когда обновлены.
-static DOMAINS: Mutex<Option<(Vec<String>, Option<SystemTime>)>> = Mutex::new(None);
+/// Домены Cloudflare: последние известные (из файла или сети) и когда их проверяли.
+#[derive(Default)]
+struct DomainState {
+    list: Vec<String>,
+    /// Последняя попытка обновить (удачная или нет): от неё считается срок в 6 часов.
+    checked: Option<SystemTime>,
+    /// Когда список получен: из сети или по времени сохранённого файла.
+    updated: Option<SystemTime>,
+}
+
+static DOMAINS: Mutex<Option<DomainState>> = Mutex::new(None);
 static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Домены Cloudflare для медиа: последние известные, иначе запасной список.
 pub fn domains() -> Vec<String> {
     let guard = DOMAINS.lock().unwrap_or_else(|e| e.into_inner());
     match guard.as_ref() {
-        Some((list, _)) if !list.is_empty() => list.clone(),
+        Some(state) if !state.list.is_empty() => state.list.clone(),
         _ => tgproxy::fallback_domains(),
+    }
+}
+
+/// Сколько доменов в работе и когда список получен (секунды Unix); `None` — работает
+/// встроенный список, свежего ещё нет.
+fn domains_info() -> (usize, Option<u64>) {
+    let guard = DOMAINS.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.as_ref() {
+        Some(state) if !state.list.is_empty() => (
+            state.list.len(),
+            state
+                .updated
+                .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs()),
+        ),
+        _ => (tgproxy::fallback_domains().len(), None),
     }
 }
 
@@ -206,6 +235,19 @@ enum TgProxyError {
     TooLarge,
     #[error("{}", kvt_core::i18n::tr("пустой список", "empty list"))]
     EmptyList,
+    #[error(
+        "{}",
+        kvt_core::i18n::tr("ответ GitHub не разобран", "couldn't read the GitHub response")
+    )]
+    BadAnswer,
+    #[error(
+        "{}",
+        kvt_core::i18n::tr(
+            "Список уже обновляется — подождите несколько секунд.",
+            "The list is already being updated — wait a few seconds."
+        )
+    )]
+    Busy,
 }
 
 impl From<TgProxyError> for String {
@@ -304,7 +346,11 @@ fn load_domains(app: &AppHandle) {
             .filter(|d| kvt_core::zapret::valid_domain(d))
             .map(str::to_owned)
             .collect();
-        Some((list, at))
+        Some(DomainState {
+            list,
+            checked: at,
+            updated: at,
+        })
     });
     *guard = Some(saved.unwrap_or_default());
 }
@@ -312,11 +358,32 @@ fn load_domains(app: &AppHandle) {
 fn domains_stale() -> bool {
     let guard = DOMAINS.lock().unwrap_or_else(|e| e.into_inner());
     match guard.as_ref() {
-        Some((list, Some(at))) if !list.is_empty() => {
-            at.elapsed().map_or(true, |age| age > DOMAINS_TTL)
-        }
+        Some(state) if !state.list.is_empty() => state
+            .checked
+            .is_none_or(|at| at.elapsed().map_or(true, |age| age > DOMAINS_TTL)),
         _ => true,
     }
+}
+
+/// Скачивает список у Flowseal и запоминает (в памяти и в файле). `Ok(true)` — список
+/// изменился. Неудача не стирает прежний список: повтор через те же 6 часов.
+async fn update_domains(app: &AppHandle) -> Result<bool, TgProxyError> {
+    load_domains(app);
+    let governor = std::sync::Arc::clone(&app.state::<AppState>().governor);
+    let result = fetch_domains(&governor).await;
+    let now = SystemTime::now();
+    let mut guard = DOMAINS.lock().unwrap_or_else(|e| e.into_inner());
+    let state = guard.get_or_insert_with(DomainState::default);
+    state.checked = Some(now);
+    let list = result?;
+    if let Some(dir) = data_dir(app) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join(DOMAINS_FILE), list.join("\n"));
+    }
+    let changed = state.list != list;
+    state.list = list;
+    state.updated = Some(now);
+    Ok(changed)
 }
 
 /// Свежий список доменов у Flowseal — в фоне, не чаще раза в 6 часов. Виден в «Журнале».
@@ -326,24 +393,7 @@ fn refresh_domains(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let governor = std::sync::Arc::clone(&app.state::<AppState>().governor);
-        let result = fetch_domains(&governor).await;
-        let now = SystemTime::now();
-        let mut guard = DOMAINS.lock().unwrap_or_else(|e| e.into_inner());
-        match result {
-            Ok(list) => {
-                if let Some(dir) = data_dir(&app) {
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::fs::write(dir.join(DOMAINS_FILE), list.join("\n"));
-                }
-                *guard = Some((list, Some(now)));
-            }
-            // Не вышло — повтор через те же 6 часов, а пока прежний или запасной список.
-            Err(_) => {
-                let list = guard.take().map(|(l, _)| l).unwrap_or_default();
-                *guard = Some((list, Some(now)));
-            }
-        }
+        let _ = update_domains(&app).await;
         FETCHING.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }
@@ -351,61 +401,23 @@ fn refresh_domains(app: &AppHandle) {
 async fn fetch_domains(
     governor: &Mutex<kvt_core::governor::NetGovernor>,
 ) -> Result<Vec<String>, TgProxyError> {
-    let host = netlog::host_of(tgproxy::DOMAINS_URL);
-    crate::fetch::acquire_for(governor, &host, Purpose::Zapret, Duration::from_secs(30)).await?;
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .timeout(Duration::from_secs(20))
-        .user_agent(concat!("KVT/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| TgProxyError::io(e.without_url()))?;
-    let start = Instant::now();
-    let body = async {
-        let resp = client
-            .get(tgproxy::DOMAINS_URL)
-            .send()
-            .await
-            .map_err(|e| TgProxyError::io(e.without_url()))?;
-        if !resp.status().is_success() {
-            return Err(TgProxyError::Status(resp.status().as_u16()));
-        }
-        // Список — пара десятков строк; больше 64 КБ — не он.
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| TgProxyError::io(e.without_url()))?;
-        if bytes.len() > 64 * 1024 {
-            return Err(TgProxyError::TooLarge);
-        }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    }
-    .await;
-    let list = body.as_ref().ok().map(|t| tgproxy::parse_domains(t));
-    let ok = list.as_ref().is_some_and(|l| !l.is_empty());
-    let detail = match &body {
-        Err(e) => e.to_string(),
-        Ok(_) => kvt_core::i18n::tr(
+    // Список — пара десятков строк; больше 64 КБ — не он.
+    let body = net::get(
+        governor,
+        tgproxy::DOMAINS_URL,
+        Purpose::Zapret,
+        64 * 1024,
+        kvt_core::i18n::tr(
             "домены медиа для прокси Telegram",
             "media domains for the Telegram proxy",
-        )
-        .to_owned(),
-    };
-    netlog::record(
-        netlog::Event::new(
-            Origin::App,
-            Purpose::Zapret,
-            &netlog::host_of(tgproxy::DOMAINS_URL),
-            Route::Direct,
-            if ok { Outcome::Ok } else { Outcome::Failed },
-        )
-        .ms(start.elapsed())
-        .detail(detail),
-    );
-    match (list, body) {
-        (Some(l), _) if !l.is_empty() => Ok(l),
-        (_, Err(e)) => Err(e),
-        _ => Err(TgProxyError::EmptyList),
+        ),
+    )
+    .await?;
+    let list = tgproxy::parse_domains(&String::from_utf8_lossy(&body));
+    if list.is_empty() {
+        return Err(TgProxyError::EmptyList);
     }
+    Ok(list)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -667,21 +679,80 @@ pub struct TgProxyStatus {
     /// Почему не запустился (если пытались).
     error: Option<String>,
     port: u16,
+    /// Версия прокси, закреплённая в KVT.
+    version: &'static str,
+    /// Сколько доменов Cloudflare в работе.
+    domains: usize,
+    /// Когда список доменов получен (секунды Unix); `None` — встроенный, свежий не получен.
+    domains_updated: Option<u64>,
 }
 
 #[tauri::command]
-pub async fn tg_proxy_status() -> TgProxyStatus {
+pub async fn tg_proxy_status(app: AppHandle) -> TgProxyStatus {
+    load_domains(&app);
     let mut guard = INNER.lock().await;
     let inner = guard.get_or_insert_with(Inner::default);
     let running = inner
         .running
         .as_mut()
         .is_some_and(|r| matches!(r.child.try_wait(), Ok(None)));
+    let (domains, domains_updated) = domains_info();
     TgProxyStatus {
         running,
         error: inner.error.as_ref().map(|(_, e)| e.clone()),
         port: tgproxy::PORT,
+        version: VERSION,
+        domains,
+        domains_updated,
     }
+}
+
+/// Последняя вышедшая версия прокси (один запрос к GitHub, ответ живёт 6 часов). Окно
+/// только сообщает о ней: исполняемый файл закреплён по SHA-256 и приходит с KVT.
+#[tauri::command]
+pub async fn tg_proxy_latest(force: bool, state: State<'_, AppState>) -> Result<String, String> {
+    Ok(net::latest(force, &state).await?)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainsRefresh {
+    /// Список изменился.
+    changed: bool,
+    /// Прокси был запущен и перезапущен с новым списком.
+    restarted: bool,
+}
+
+/// «Обновить домены»: свежий список у Flowseal сразу, в обход срока в 6 часов. Если он
+/// изменился, а прокси работает, прокси перезапускается — иначе новый список вступил бы в
+/// силу только со следующим запуском. Маршруты VPN и исключения zapret берут его при
+/// следующем подключении.
+#[tauri::command]
+pub async fn tg_proxy_refresh_domains(app: AppHandle) -> Result<DomainsRefresh, String> {
+    if FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err(TgProxyError::Busy.into());
+    }
+    let result = update_domains(&app).await;
+    FETCHING.store(false, std::sync::atomic::Ordering::SeqCst);
+    let changed = result?;
+    let restarted = changed && restart(&app).await;
+    Ok(DomainsRefresh { changed, restarted })
+}
+
+/// Останавливает работающий прокси и тут же поднимает снова (с новым списком доменов).
+/// `false` — прокси не работал, перезапускать нечего.
+async fn restart(app: &AppHandle) -> bool {
+    {
+        let mut guard = INNER.lock().await;
+        let inner = guard.get_or_insert_with(Inner::default);
+        if inner.running.is_none() {
+            return false;
+        }
+        stop(inner).await;
+        inner.error = None;
+    }
+    kick(app);
+    true
 }
 
 /// Открывает в Telegram окно «Подключить прокси» (ссылка `tg://proxy`).
@@ -705,9 +776,18 @@ pub fn tg_proxy_link(app: AppHandle) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mask_secret, want, Want};
+    use super::{mask_secret, want, Want, EXE_SHA256, VERSION};
     use kvt_core::core_select::CoreKind;
     use kvt_core::ipc::ServiceStatus;
+
+    /// Версия и хэш в коде и в `fetch-tgproxy.ps1` меняются вместе: иначе окно покажет одну
+    /// версию, а скачается другая, и прокси не запустится («файл изменён»).
+    #[test]
+    fn pinned_version_matches_fetch_script() {
+        let script = include_str!("../../../scripts/fetch-tgproxy.ps1");
+        assert!(script.contains(&format!("$version = '{VERSION}'")));
+        assert!(script.contains(&format!("$exeSha256 = '{EXE_SHA256}'")));
+    }
 
     #[test]
     fn transitions_do_not_restart_the_proxy() {

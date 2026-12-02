@@ -212,6 +212,55 @@ pub fn save(dir: &Path, choice: &Choice) -> Result<(), SettingsError> {
     crate::atomic::write(&dir.join(FILE), &tmp, &bytes).map_err(|e| write_error(&e))
 }
 
+/// Экспорт переносимых настроек и правил маршрутизации без ключей серверов и
+/// локальных параметров устройства (выбор сервера, недавние, язык, автозапуск).
+pub(crate) fn export_json(choice: &Choice) -> Result<Vec<u8>, SettingsError> {
+    let mut value = serde_json::to_value(choice).map_err(|_| SettingsError::State)?;
+    if let Value::Object(map) = &mut value {
+        for local in [
+            "server",
+            "recent",
+            "autostartOffered",
+            "onboarded",
+            "language",
+        ] {
+            map.remove(local);
+        }
+        map.insert("version".into(), VERSION.into());
+    }
+    serde_json::to_vec_pretty(&value).map_err(|_| SettingsError::State)
+}
+
+/// Разбирает экспортированный JSON настроек и переносит его поверх текущего
+/// `Choice`, сохраняя локальный выбор сервера, язык и недавние серверы.
+pub(crate) fn import_json(bytes: &[u8], current: &Choice) -> Result<(Choice, Vec<String>), String> {
+    if bytes.len() > 1024 * 1024 {
+        return Err(kvt_core::i18n::tr(
+            "Файл больше 1 МБ — не похоже на настройки KVT.",
+            "File is over 1 MB — doesn't look like KVT settings.",
+        )
+        .into());
+    }
+    let (mut choice, lost) = match parse(bytes) {
+        Parsed::Ok(c) => (c, Vec::new()),
+        Parsed::Partial(c, lost) => (c, lost),
+        Parsed::Broken => {
+            return Err(kvt_core::i18n::tr(
+                "Файл не похож на настройки KVT.",
+                "This file doesn't look like KVT settings.",
+            )
+            .into())
+        }
+    };
+    choice.server = current.server.clone();
+    choice.server_index = current.server_index;
+    choice.recent = current.recent.clone();
+    choice.onboarded = current.onboarded;
+    choice.autostart_offered = current.autostart_offered;
+    choice.language = current.language;
+    Ok((choice, lost))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +340,40 @@ mod tests {
         assert!(loaded.choice.networks.is_empty());
         assert!(dir.join(BAD).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_omits_local_fields_and_import_preserves_them() {
+        let current = Choice {
+            server: Some("srv-1".into()),
+            recent: vec!["srv-1".into()],
+            onboarded: true,
+            autostart_offered: true,
+            language: crate::lang::LangChoice::En,
+            ..Choice::default()
+        };
+
+        let mut source = Choice {
+            server: Some("foreign-key".into()),
+            kill_switch: true,
+            ..Choice::default()
+        };
+        source.routing.everything_else = kvt_core::routing::Action::Direct;
+        let json = export_json(&source).unwrap();
+        let text = String::from_utf8(json.clone()).unwrap();
+        assert!(!text.contains("foreign-key"));
+
+        let (merged, lost) = import_json(&json, &current).unwrap();
+        assert!(lost.is_empty());
+        assert!(merged.kill_switch);
+        assert_eq!(
+            merged.routing.everything_else,
+            kvt_core::routing::Action::Direct
+        );
+        assert_eq!(merged.server.as_deref(), Some("srv-1"));
+        assert_eq!(merged.recent, vec!["srv-1"]);
+        assert!(merged.onboarded);
+        assert_eq!(merged.language, crate::lang::LangChoice::En);
+        assert!(import_json(b"not json", &current).is_err());
     }
 }

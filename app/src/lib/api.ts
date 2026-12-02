@@ -25,6 +25,8 @@ export {
   type ListInfo,
   listCatalog,
   checkRouteTarget,
+  type RouteExplain,
+  explainRoute,
   setChoice,
   snapshot,
   connect,
@@ -173,8 +175,11 @@ export {
   onPanelShown,
 } from "./api/panel";
 export {
+  type DomainsRefresh,
   type TgProxyStatus,
   tgProxyStatus,
+  tgProxyLatest,
+  tgProxyRefreshDomains,
   tgProxyOpen,
   tgProxyLink,
 } from "./api/tgproxy";
@@ -228,4 +233,6 @@ export {
   type DiagFile,
   diagPreview,
   diagSave,
+  exportSettings,
+  importSettings,
 } from "./api/app";

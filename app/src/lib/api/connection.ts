@@ -245,6 +245,51 @@ export async function checkRouteTarget(target: string): Promise<string> {
   return invoke<string>("check_route_target", { target });
 }
 
+export interface RouteExplain {
+  host: string;
+  action: "proxy" | "direct" | "zapret" | "block";
+  source: "system" | "custom" | "override" | "zapret" | "preset" | "final";
+  hint: string;
+  note: string | null;
+}
+
+/** Офлайн-объяснение маршрута для сайта или IP по текущим правилам «Маршрутизации». */
+export async function explainRoute(
+  target: string,
+  routing: RoutingSettings,
+): Promise<RouteExplain> {
+  if (!inTauri) {
+    const host = await checkRouteTarget(target);
+    const hit = routing.custom.find((r) => host === r.target || host.endsWith(`.${r.target}`));
+    if (hit) {
+      return {
+        host,
+        action: hit.action,
+        source: "custom",
+        hint: t("По вашему списку «Свои сайты» (имеет приоритет над общими списками).", "By your “Custom sites” list (takes priority over blocklists)."),
+        note: null,
+      };
+    }
+    if (/\.(ru|su|xn--p1ai)$/i.test(host) || host.endsWith(".рф")) {
+      return {
+        host,
+        action: "direct",
+        source: "preset",
+        hint: t("По пресету (домен .ru/.рф/.su).", "By preset (.ru/.рф/.su domain)."),
+        note: null,
+      };
+    }
+    return {
+      host,
+      action: routing.everythingElse,
+      source: "final",
+      hint: t("По правилу «Всё остальное».", "By the “Everything else” setting."),
+      note: t("В превью списки itdog/runetfreedom не проверяются.", "Blocklists itdog/runetfreedom aren't checked in preview."),
+    };
+  }
+  return invoke<RouteExplain>("explain_route", { target, routing });
+}
+
 /** Выбор сервера, режима и kill switch хранится в Rust — им пользуется и трей. */
 export async function setChoice(choice: Choice): Promise<void> {
   if (inTauri) await invoke("set_choice", { choice });

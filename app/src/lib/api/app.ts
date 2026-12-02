@@ -232,3 +232,17 @@ export async function diagSave(): Promise<boolean> {
     throw new Error(t("Сохранение работает в приложении (npm run tauri dev).", "Saving works in the app (npm run tauri dev)."));
   return invoke<boolean>("diag_save");
 }
+
+/** Экспорт настроек и правил маршрутизации (без подписок и ключей) в JSON. */
+export async function exportSettings(): Promise<boolean> {
+  if (!inTauri)
+    throw new Error(t("Экспорт настроек работает в приложении (npm run tauri dev).", "Exporting settings works in the app (npm run tauri dev)."));
+  return invoke<boolean>("export_settings");
+}
+
+/** Импорт настроек и правил маршрутизации из JSON. null — пользователь отменил выбор. */
+export async function importSettings(): Promise<string[] | null> {
+  if (!inTauri)
+    throw new Error(t("Импорт настроек работает в приложении (npm run tauri dev).", "Importing settings works in the app (npm run tauri dev)."));
+  return invoke<string[] | null>("import_settings");
+}
