@@ -1,14 +1,19 @@
 //! Загрузка подписки по ссылке. Ссылка — секрет (в ней токен), поэтому она не
 //! попадает ни в тексты ошибок, ни в логи.
 
+mod agents;
+mod error;
+
+use agents::agent_order;
+pub use agents::{CUSTOM, PROFILES};
+pub use error::FetchError;
+
 use kvt_core::governor::{Decision, NetGovernor};
-use kvt_core::i18n::tr;
 use kvt_core::netlog::{self, Origin, Purpose, Route};
 use kvt_core::parser::parse_subscription_body;
 use kvt_core::subscription::{
     hwid_signal, parse_headers, HwidSignal, SubscriptionMeta, Validators, MAX_BODY_BYTES,
 };
-use kvt_core::trf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -82,133 +87,6 @@ enum Reply {
     NotModified(SubscriptionMeta),
     /// Панель провайдера ждёт ID устройства (`x-hwid-not-supported`).
     HwidRequired,
-}
-
-/// Почему подписка не загрузилась. Текст для пользователя — в `Display`, без ссылки:
-/// в ней токен подписки. На границе с окном превращается в строку (`From`).
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum FetchError {
-    /// Ссылка «добавить в приложение» без адреса подписки (текст из `kvt-core`).
-    #[error("{0}")]
-    AppLink(&'static str),
-    #[error(
-        "{}",
-        tr("Ссылка на подписку повреждена", "The subscription link is broken")
-    )]
-    BrokenLink,
-    #[error(
-        "{}",
-        tr(
-            "Подписка загружается только по https",
-            "Subscriptions load over https only"
-        )
-    )]
-    NotHttps,
-    #[error(
-        "{}",
-        tr("В ссылке нет адреса сервера", "The link has no server address")
-    )]
-    NoHost,
-    /// Адрес указывает на этот компьютер или локальную сеть.
-    #[error(
-        "{}",
-        tr(
-            "Ссылка подписки указывает на этот компьютер или локальную сеть",
-            "The subscription link points to this computer or a local network"
-        )
-    )]
-    LocalNetwork,
-    /// Лимит `NetGovernor` к серверу подписки: секунды до повтора.
-    #[error("{}", trf!(
-        "Слишком частые запросы к серверу подписки — повторите через {} с",
-        "Too many requests to the subscription server — try again in {} s",
-        .0
-    ))]
-    TooFrequent(u64),
-    /// То же для других запросов окна (обновления, прокси Telegram).
-    #[error("{}", trf!(
-        "Слишком частые запросы к этому серверу — повторите через {} с",
-        "Too many requests to this server — try again in {} s",
-        .0
-    ))]
-    TooFrequentHost(u64),
-    /// Признак ТСПУ: соединения к SNI замерли, `NetGovernor` держит паузу.
-    #[error("{}", trf!(
-        "Провайдер интернета притормозил соединения с этим сервером — подождите {} с",
-        "Your ISP stalled connections to this server — wait {} s",
-        .0
-    ))]
-    Frozen(u64),
-    #[error("{}", tr(
-        "Провайдер ограничивает число устройств и ждёт ID устройства — разрешите его в «Расширенных» у подписки",
-        "The provider limits devices and expects a device ID — allow it in the subscription's “Advanced”",
-    ))]
-    HwidRequired,
-    #[error(
-        "{}",
-        tr(
-            "Провайдер не принял ID устройства — проверьте ID в «Расширенных» у подписки",
-            "The provider rejected the device ID — check the ID in the subscription's “Advanced”",
-        )
-    )]
-    HwidRejected,
-    #[error("{}", tr(
-        "У провайдера достигнут лимит устройств — удалите лишнее устройство в личном кабинете провайдера",
-        "The provider's device limit is reached — remove an extra device in your provider's account",
-    ))]
-    HwidLimit,
-    #[error(
-        "{}",
-        tr(
-            "Сервер подписки не ответил вовремя",
-            "The subscription server didn't respond in time",
-        )
-    )]
-    Timeout,
-    #[error("{}", tr(
-        "Не удалось подключиться к серверу подписки — возможно, он заблокирован. Включите VPN и повторите",
-        "Couldn't connect to the subscription server — it may be blocked. Turn on the VPN and try again",
-    ))]
-    Connect,
-    #[error(
-        "{}",
-        tr(
-            "Сервер подписки перенаправляет слишком много раз",
-            "The subscription server redirects too many times",
-        )
-    )]
-    TooManyRedirects,
-    /// HTTP-код ответа.
-    #[error("{}", trf!(
-        "Сервер подписки ответил ошибкой {}",
-        "The subscription server returned error {}",
-        .0
-    ))]
-    Status(u16),
-    #[error("{}", tr("Подписка слишком большая", "The subscription is too large"))]
-    TooLarge,
-    /// Прочая ошибка reqwest — уже без адреса (`describe`).
-    #[error("{}", trf!(
-        "Не удалось загрузить подписку: {}",
-        "Couldn't load the subscription: {}",
-        .0
-    ))]
-    Request(String),
-    /// Ни один клиент из очереди не вернул ответа.
-    #[error(
-        "{}",
-        tr("Не удалось загрузить подписку", "Couldn't load the subscription")
-    )]
-    Failed,
-    /// Отравленный замок состояния (`errors::state_text`).
-    #[error("{}", crate::errors::state_text())]
-    State,
-}
-
-impl From<FetchError> for String {
-    fn from(e: FetchError) -> Self {
-        e.to_string()
-    }
 }
 
 pub fn validate_url(raw: &str) -> Result<Url, FetchError> {
@@ -344,60 +222,6 @@ pub async fn load(url: &Url, hints: &Hints<'_>) -> Result<Loaded, FetchError> {
     }
     netlog::record(event);
     result
-}
-
-/// Как KVT представляется серверу подписки. Панели провайдеров (Remnawave,
-/// Marzban и др.) выбирают формат по User-Agent: незнакомому клиенту отвечают 404.
-/// v2rayNG и Happ получают конфиги Xray в JSON — в них бывают серверы, которых нет в
-/// списке ссылок (у провайдера из беты — все серверы Hysteria2); v2rayN 6 и Hiddify —
-/// обычный список ссылок. Своё имя в строке остаётся — провайдер видит, кто пришёл.
-/// Пробуем по очереди, пока в ответе не найдутся серверы; подписка запоминает, кто
-/// сработал (ключ — без версии, чтобы смена версии в строке его не сбрасывала).
-fn user_agent(key: &str) -> Option<String> {
-    let kvt = concat!("KVT/", env!("CARGO_PKG_VERSION"));
-    let client = match key {
-        "v2rayng" => "v2rayNG/1.10.5",
-        "v2rayn" => "v2rayN/6.60",
-        "hiddify" => "Hiddify/2.5.7",
-        // Часть провайдеров отдаёт серверы только «своему» клиенту Happ.
-        "happ" => "Happ/3.6.1",
-        // Только по выбору пользователя: в очередь не входят.
-        "incy" => "INCY/3.3.4",
-        "v2raytun" => "v2RayTun/5.19.62",
-        "kvt" => return Some(kvt.to_owned()),
-        _ => return None,
-    };
-    Some(format!("{client} {kvt}"))
-}
-
-/// Клиенты, которых можно выбрать у подписки.
-pub const PROFILES: [&str; 7] = [
-    "v2rayng", "v2rayn", "hiddify", "happ", "incy", "v2raytun", "kvt",
-];
-/// Очередь «Авто».
-const QUEUE: [&str; 5] = ["v2rayng", "v2rayn", "hiddify", "happ", "kvt"];
-/// Ключ, под которым запоминается свой User-Agent.
-pub const CUSTOM: &str = "custom";
-
-/// Очередь клиентов: выбранный пользователем — единственный; иначе запомненный —
-/// первым, остальные в обычном порядке.
-fn agent_order(client: Client<'_>, remembered: Option<&str>) -> Vec<(&'static str, String)> {
-    let one = |key: &'static str| user_agent(key).map(|a| (key, a));
-    match client {
-        Client::Custom(agent) => vec![(CUSTOM, agent.to_owned())],
-        Client::Profile(key) => match PROFILES.into_iter().find(|k| *k == key) {
-            Some(k) => one(k).into_iter().collect(),
-            None => agent_order(Client::Auto, remembered),
-        },
-        Client::Auto => {
-            let mut agents: Vec<_> = QUEUE.into_iter().filter_map(one).collect();
-            if let Some(i) = agents.iter().position(|(key, _)| Some(*key) == remembered) {
-                let first = agents.remove(i);
-                agents.insert(0, first);
-            }
-            agents
-        }
-    }
 }
 
 /// Сколько перенаправлений проходит загрузка подписки.
@@ -608,45 +432,6 @@ fn describe(e: reqwest::Error) -> FetchError {
 mod tests {
     use super::*;
     use kvt_core::governor::NetPolicy;
-
-    #[test]
-    fn known_clients_first_own_name_kept() {
-        let agents = agent_order(Client::Auto, None);
-        assert!(agents[0].1.starts_with("v2rayNG/"));
-        assert!(agents.iter().all(|(_, a)| a.contains("KVT/")));
-        assert!(PROFILES.iter().all(|k| user_agent(k).is_some()));
-    }
-
-    #[test]
-    fn chosen_client_is_the_only_one() {
-        let incy = agent_order(Client::Profile("incy"), Some("happ"));
-        assert_eq!(incy.len(), 1);
-        assert!(incy[0].1.starts_with("INCY/"));
-        let custom = agent_order(Client::Custom("Happ/3.7.0"), None);
-        assert_eq!(custom, [(CUSTOM, "Happ/3.7.0".to_owned())]);
-        // Профиля, которого больше нет, — обычная очередь.
-        assert_eq!(
-            agent_order(Client::Profile("clash"), None).len(),
-            QUEUE.len()
-        );
-    }
-
-    #[test]
-    fn remembered_client_goes_first() {
-        let keys = |r| {
-            agent_order(Client::Auto, r)
-                .into_iter()
-                .map(|(k, _)| k)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            keys(Some("happ")),
-            ["happ", "v2rayng", "v2rayn", "hiddify", "kvt"]
-        );
-        assert_eq!(keys(None), ["v2rayng", "v2rayn", "hiddify", "happ", "kvt"]);
-        // Ключ, которого больше нет, — обычный порядок.
-        assert_eq!(keys(Some("clash")), keys(None));
-    }
 
     /// Настоящая подписка: `KVT_SUB_URL=https://… cargo test -p kvt-app real_subscription -- --ignored`.
     #[tokio::test]

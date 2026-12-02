@@ -2,6 +2,8 @@
 //! размер, ошибки не содержат секретов из исходной строки.
 
 mod anytls;
+mod body;
+mod check;
 mod http;
 mod hysteria2;
 mod shadowsocks;
@@ -16,6 +18,11 @@ mod wireguard;
 mod xhttp_extra;
 mod xray_json;
 
+pub use body::{
+    normalize_pasted, parse_subscription_body, remove_server, replace_server, with_name,
+    MAX_NAME_CHARS,
+};
+pub use check::check_server;
 pub use http::is_proxy_link as is_http_proxy_link;
 pub use wireguard::looks_like_conf as is_wireguard_conf;
 
@@ -23,7 +30,7 @@ use crate::model::Server;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
 use percent_encoding::percent_decode_str;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use thiserror::Error;
 use url::Url;
 
@@ -130,263 +137,11 @@ pub fn parse_uri(input: &str) -> Result<Entry, ParseError> {
 }
 
 /// Служебная запись провайдера или сервер.
-fn server_entry(server: Server) -> Entry {
-    if is_info_entry(&server) {
+pub(super) fn server_entry(server: Server) -> Entry {
+    if body::is_info_entry(&server) {
         return Entry::Info(server.name);
     }
     Entry::Server(Box::new(server))
-}
-
-/// Разбирает тело подписки: список ссылок, в том числе в base64, или конфиги Xray.
-/// Тело из нескольких вставок (`CHUNK_SEPARATOR`) разбирается по кускам.
-pub fn parse_subscription_body(body: &str) -> SubscriptionContent {
-    let mut out = SubscriptionContent::default();
-    let mut seen = HashSet::new();
-    let mut offset = 0;
-    for chunk in body.split(CHUNK_SEPARATOR) {
-        offset += parse_chunk(&mut out, &mut seen, chunk, offset);
-    }
-    out
-}
-
-/// Одна вставка. `offset` — сколько строк было в предыдущих вставках (для номеров
-/// строк в ошибках). Возвращает число строк этой вставки.
-fn parse_chunk(
-    out: &mut SubscriptionContent,
-    seen: &mut HashSet<String>,
-    chunk: &str,
-    offset: usize,
-) -> usize {
-    // BOM в начале (текст из Блокнота) — не часть base64 и не часть ссылки.
-    let trimmed = chunk.trim().trim_start_matches('\u{feff}').trim_start();
-
-    let decoded;
-    let text = if trimmed.contains("://") {
-        trimmed
-    } else if let Some(bytes) = decode_base64_lenient(trimmed) {
-        decoded = String::from_utf8_lossy(&bytes).into_owned();
-        decoded.as_str()
-    } else {
-        trimmed
-    };
-
-    // `.conf` WireGuard / AmneziaWG: многострочный, поэтому не строка-ссылка; в одной
-    // вставке их может быть несколько. Номер «строки» в ошибках — номер конфига.
-    if wireguard::looks_like_conf(text) {
-        for (idx, conf) in wireguard::split_confs(text).iter().enumerate() {
-            let entry = wireguard::parse_conf(conf).map(server_entry);
-            add_entry(out, seen, offset + idx + 1, entry);
-        }
-        return text.lines().count();
-    }
-
-    let is_json = text.starts_with('{') || text.starts_with('[');
-    // Конфиги sing-box и Xray: номер «строки» в ошибках — номер подключения или
-    // конфига в массиве. sing-box первым: у его конфига тоже есть `outbounds`.
-    let entries = is_json
-        .then(|| sing_box_json::parse(text).or_else(|| xray_json::parse(text)))
-        .flatten();
-    if let Some(entries) = entries {
-        // Тот же предел, что у списка ссылок: один JSON-конфиг не обходит
-        // `MAX_SUBSCRIPTION_LINES` десятками тысяч outbound'ов.
-        let budget = MAX_SUBSCRIPTION_LINES.saturating_sub(offset);
-        let count = entries.len();
-        if count > budget {
-            out.errors.push((offset + 1, ParseError::TooMany));
-        }
-        for (idx, entry) in entries.into_iter().take(budget).enumerate() {
-            add_entry(out, seen, offset + idx + 1, entry);
-        }
-        return count;
-    }
-    if is_json {
-        out.errors.push((
-            offset,
-            ParseError::Unsupported(crate::i18n::tr(
-                "JSON без списка подключений (outbounds)",
-                "JSON without a list of connections (outbounds)",
-            )),
-        ));
-        return 1;
-    }
-    if text.starts_with("proxies:") || text.contains("\nproxies:") {
-        out.errors.push((
-            offset,
-            ParseError::Unsupported(crate::i18n::tr(
-                "подписки Clash пока не поддерживаются",
-                "Clash subscriptions aren't supported yet",
-            )),
-        ));
-        return 1;
-    }
-
-    let budget = MAX_SUBSCRIPTION_LINES.saturating_sub(offset);
-    let mut count = 0;
-    for (idx, line) in text.lines().enumerate().take(budget) {
-        count = idx + 1;
-        let line = line.trim();
-        if line.is_empty() || line.starts_with("//") || !line.contains("://") {
-            continue;
-        }
-        add_entry(out, seen, offset + idx + 1, parse_uri(line));
-    }
-    count
-}
-
-/// Вставка для группы «Добавлено вручную» в виде ссылок, по одной на строку:
-/// base64 раскрывается, конфиги Xray в JSON переводятся в ссылки. В группе остаются
-/// только ссылки — тогда один сервер удаляется вместе со своей строкой.
-/// Нераспознанное (например, Clash) остаётся как есть: разбор покажет ошибку.
-pub fn normalize_pasted(body: &str) -> String {
-    let trimmed = body.trim().trim_start_matches('\u{feff}').trim_start();
-    let decoded;
-    let text = if trimmed.contains("://") {
-        trimmed
-    } else if let Some(bytes) = decode_base64_lenient(trimmed) {
-        decoded = String::from_utf8_lossy(&bytes).into_owned();
-        decoded.trim()
-    } else {
-        trimmed
-    };
-    // `.conf` WireGuard / AmneziaWG — в ссылки `kvt-wg://`: одна строка на сервер.
-    // Непригодный `.conf` пропускается, как конфиг JSON без подключений.
-    if wireguard::looks_like_conf(text) {
-        return wireguard::split_confs(text)
-            .iter()
-            .filter(|conf| wireguard::parse_conf(conf).is_ok())
-            .map(|conf| wireguard::to_link(conf))
-            .collect::<Vec<_>>()
-            .join("\n");
-    }
-    if text.starts_with('{') || text.starts_with('[') {
-        if let Some(links) = sing_box_json::links(text).or_else(|| xray_json::links(text)) {
-            // Конфиг без поддерживаемого подключения пропускается — как и при разборе.
-            return links.into_iter().flatten().collect::<Vec<_>>().join("\n");
-        }
-    }
-    text.to_owned()
-}
-
-/// Убирает из тела группы «Добавлено вручную» строки сервера `target` (и его
-/// точные повторы). `None` — строки этого сервера в теле нет (например, он из
-/// нераспознанного куска). Пустые куски выбрасываются.
-pub fn remove_server(body: &str, target: &Server) -> Option<String> {
-    edit_server_lines(body, target, None)
-}
-
-/// Заменяет в теле группы «Добавлено вручную» строку сервера `target` на `line`
-/// (точные повторы убираются). `None` — строки этого сервера в теле нет.
-pub fn replace_server(body: &str, target: &Server, line: &str) -> Option<String> {
-    edit_server_lines(body, target, Some(line))
-}
-
-fn edit_server_lines(body: &str, target: &Server, replacement: Option<&str>) -> Option<String> {
-    let mut found = false;
-    let chunks: Vec<String> = body
-        .split(CHUNK_SEPARATOR)
-        .map(|chunk| {
-            normalize_pasted(chunk)
-                .lines()
-                .filter_map(|line| {
-                    if !matches!(parse_uri(line), Ok(Entry::Server(s)) if *s == *target) {
-                        return Some(line.to_owned());
-                    }
-                    // Первое вхождение заменяется, повторы выбрасываются.
-                    let first = !found;
-                    found = true;
-                    replacement.filter(|_| first).map(str::to_owned)
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .filter(|chunk| !chunk.trim().is_empty())
-        .collect();
-    found.then(|| chunks.join(&format!("\n{CHUNK_SEPARATOR}\n")))
-}
-
-/// Самое длинное название сервера, которое можно задать вручную.
-pub const MAX_NAME_CHARS: usize = 120;
-
-/// Ссылка на сервер с другим названием (фрагмент `#…`). Остальное не меняется.
-pub fn with_name(line: &str, name: &str) -> Result<String, ParseError> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(ParseError::MissingField(crate::i18n::tr(
-            "название",
-            "name",
-        )));
-    }
-    if name.chars().count() > MAX_NAME_CHARS || name.chars().any(char::is_control) {
-        return Err(ParseError::InvalidField {
-            field: crate::i18n::tr("название", "name"),
-            reason: crate::i18n::tr(
-                "слишком длинное или с непечатаемыми символами",
-                "too long or has non-printable characters",
-            ),
-        });
-    }
-    const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'_')
-        .remove(b'.')
-        .remove(b'~');
-    let base = line.trim().split('#').next().unwrap_or_default();
-    let renamed = format!(
-        "{base}#{}",
-        percent_encoding::utf8_percent_encode(name, SET)
-    );
-    // Проверка: ссылка по-прежнему разбирается, и название то, что задали.
-    match parse_uri(&renamed)? {
-        Entry::Server(s) if s.name == name => Ok(renamed),
-        _ => Err(ParseError::InvalidUrl),
-    }
-}
-
-fn add_entry(
-    out: &mut SubscriptionContent,
-    seen: &mut HashSet<String>,
-    line: usize,
-    entry: Result<Entry, ParseError>,
-) {
-    match entry {
-        Ok(Entry::Server(server)) => {
-            if seen.insert(dedup_key(&server)) {
-                out.servers.push(*server);
-            } else {
-                out.duplicates += 1;
-            }
-        }
-        Ok(Entry::Info(text)) => out.info.push(text),
-        Err(e) => out.errors.push((line, e)),
-    }
-}
-
-fn dedup_key(s: &Server) -> String {
-    // В ключ входит сериализованная модель целиком: два сервера с одним адресом,
-    // но разными транспортами — разные варианты, и оба нужны адаптивному выбору.
-    serde_json::to_string(s).unwrap_or_default()
-}
-
-fn is_info_entry(s: &Server) -> bool {
-    let addr = s.address.trim_matches(['[', ']']);
-    let placeholder_v4 = |v4: std::net::Ipv4Addr| {
-        v4.is_unspecified()
-            || v4.is_loopback()
-            || v4.is_link_local()
-            || v4.is_multicast()
-            || v4.is_broadcast()
-    };
-    let placeholder_ip = addr.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-        std::net::IpAddr::V4(v4) => placeholder_v4(v4),
-        std::net::IpAddr::V6(v6) => {
-            v6.is_unspecified()
-                || v6.is_loopback()
-                || v6.is_multicast()
-                || v6.is_unicast_link_local()
-                || v6.to_ipv4_mapped().is_some_and(placeholder_v4)
-        }
-    });
-    placeholder_ip || crate::dns::is_localhost_name(addr) || s.port <= 1
 }
 
 /// base64 в любом из четырёх распространённых вариантов, пробелы и переводы строк игнорируются.
@@ -408,159 +163,6 @@ pub(crate) fn decode_component(s: &str) -> String {
 /// Компилятор берёт его отсюда, а не как есть: модель могла прийти не из парсера.
 pub(crate) fn sanitized_extra(extra: &str) -> Option<String> {
     xhttp_extra::sanitize(extra).ok().flatten()
-}
-
-/// Проверка сервера, который пришёл не из парсера: служба получает его по IPC от
-/// окна и окну не доверяет — из этих полей она соберёт конфиг ядра, которое
-/// работает от SYSTEM. Те же ограничения, что при разборе: адрес — имя хоста или
-/// IP, строки без управляющих символов, `extra`, фрагментация и порты — по белому
-/// списку. Ошибка не содержит значений полей.
-pub fn check_server(s: &Server) -> Result<(), ParseError> {
-    use crate::model::{Protocol, Security, Transport};
-    let invalid = |field: &'static str| ParseError::InvalidField {
-        field,
-        reason: crate::i18n::tr("недопустимое значение", "invalid value"),
-    };
-
-    fn add<'a>(
-        texts: &mut Vec<(&'static str, &'a str)>,
-        field: &'static str,
-        value: Option<&'a str>,
-    ) {
-        if let Some(v) = value {
-            texts.push((field, v));
-        }
-    }
-    let mut texts: Vec<(&'static str, &str)> = vec![("address", s.address.as_str())];
-    match &s.protocol {
-        Protocol::Vless { id, encryption, .. } => {
-            add(&mut texts, "id", Some(id.expose()));
-            add(&mut texts, "encryption", encryption.as_deref());
-        }
-        Protocol::Trojan { password } | Protocol::AnyTls { password } => {
-            add(&mut texts, "password", Some(password.expose()));
-        }
-        Protocol::Shadowsocks { method, password } => {
-            add(&mut texts, "method", Some(method.as_str()));
-            add(&mut texts, "password", Some(password.expose()));
-        }
-        Protocol::Hysteria2 {
-            password,
-            obfs,
-            ports,
-            pin_sha256,
-        } => {
-            add(&mut texts, "password", Some(password.expose()));
-            if let Some(o) = obfs {
-                add(&mut texts, "obfs", Some(o.kind.as_str()));
-                add(&mut texts, "obfs-password", Some(o.password.expose()));
-            }
-            add(&mut texts, "pinSHA256", pin_sha256.as_deref());
-            if let Some(p) = ports {
-                if hysteria2::normalize_ranges(p).as_deref() != Ok(p.as_str()) {
-                    return Err(invalid("ports"));
-                }
-            }
-        }
-        Protocol::Vmess { id, cipher } => {
-            add(&mut texts, "id", Some(id.expose()));
-            add(&mut texts, "cipher", Some(cipher.as_str()));
-        }
-        Protocol::Tuic {
-            uuid,
-            password,
-            congestion,
-            udp_relay_mode,
-        } => {
-            add(&mut texts, "uuid", Some(uuid.expose()));
-            add(&mut texts, "password", Some(password.expose()));
-            add(&mut texts, "congestion", congestion.as_deref());
-            add(&mut texts, "udp_relay_mode", udp_relay_mode.as_deref());
-        }
-        Protocol::Socks { username, password } | Protocol::Http { username, password } => {
-            add(
-                &mut texts,
-                "username",
-                username.as_ref().map(crate::Secret::expose),
-            );
-            add(
-                &mut texts,
-                "password",
-                password.as_ref().map(crate::Secret::expose),
-            );
-        }
-        // Своя проверка: ключи, адреса и параметры AmneziaWG разобраны по полям.
-        Protocol::WireGuard(wg) => {
-            crate::wireguard::validate(wg).map_err(invalid)?;
-            if !matches!(s.transport, Transport::Udp) || !matches!(s.security, Security::None) {
-                return Err(invalid("transport"));
-            }
-        }
-    }
-    match &s.transport {
-        Transport::Tcp | Transport::Quic | Transport::Udp => {}
-        Transport::Ws { path, host } | Transport::HttpUpgrade { path, host } => {
-            add(&mut texts, "path", Some(path.as_str()));
-            add(&mut texts, "host", host.as_deref());
-        }
-        Transport::Grpc { service_name } => {
-            add(&mut texts, "serviceName", Some(service_name.as_str()))
-        }
-        Transport::Xhttp {
-            path,
-            host,
-            mode,
-            extra,
-        } => {
-            add(&mut texts, "path", Some(path.as_str()));
-            add(&mut texts, "host", host.as_deref());
-            add(&mut texts, "mode", mode.as_deref());
-            if let Some(e) = extra {
-                if e.len() > MAX_URI_LEN || sanitized_extra(e).is_none() {
-                    return Err(invalid("extra"));
-                }
-            }
-        }
-    }
-    match &s.security {
-        Security::None => {}
-        Security::Tls(t) => {
-            add(&mut texts, "sni", t.sni.as_deref());
-            add(&mut texts, "ech", t.ech.as_deref());
-            for a in &t.alpn {
-                add(&mut texts, "alpn", Some(a.as_str()));
-            }
-        }
-        Security::Reality(r) => {
-            add(&mut texts, "sni", Some(r.sni.as_str()));
-            add(&mut texts, "pbk", Some(r.public_key.as_str()));
-            add(&mut texts, "sid", Some(r.short_id.as_str()));
-            add(&mut texts, "spx", r.spider_x.as_deref());
-        }
-    }
-    if let Some((field, _)) = texts
-        .iter()
-        .find(|(_, v)| v.len() > MAX_URI_LEN || v.chars().any(char::is_control))
-    {
-        return Err(invalid(field));
-    }
-
-    let address = s.address.trim_matches(['[', ']']);
-    let host_ok = address.parse::<std::net::IpAddr>().is_ok()
-        || matches!(url::Host::parse(address), Ok(url::Host::Domain(_)));
-    if !host_ok {
-        return Err(invalid("address"));
-    }
-    if s.port == 0 {
-        return Err(invalid("port"));
-    }
-    if let Some(f) = &s.fragment {
-        stream::fragment_from(&f.packets, &f.length, &f.delay)?;
-    }
-    if s.mux.is_some_and(|n| !(1..=1024).contains(&n)) {
-        return Err(invalid("mux"));
-    }
-    Ok(())
 }
 
 pub(crate) fn parse_url(input: &str) -> Result<Url, ParseError> {
