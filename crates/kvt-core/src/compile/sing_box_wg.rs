@@ -69,19 +69,31 @@ fn awg_value(kind: Option<AwgKind>, v: &str) -> Value {
     }
 }
 
-/// DNS-сервер из `.conf`, если он частный: серверы Amnezia перехватывают порт 53
-/// внутри туннеля и отвечают только со своего адреса. Публичные адреса из `.conf`
-/// не берём — у KVT свой DoH через туннель.
+/// DNS-сервер из `.conf`, если он частный и соответствует семейству адресов интерфейса:
+/// серверы Amnezia перехватывают порт 53 внутри туннеля и отвечают только со своего
+/// адреса. Публичные адреса из `.conf` не берём — у KVT свой DoH через туннель.
 pub(super) fn private_dns(wg: &WireGuard) -> Option<&str> {
-    wg.dns
-        .iter()
-        .map(String::as_str)
-        .find(|d| d.parse::<IpAddr>().is_ok_and(is_private))
+    let has_v4 = wg.addresses.iter().any(|a| addr_family(a) == Some(true));
+    let has_v6 = wg.addresses.iter().any(|a| addr_family(a) == Some(false));
+    wg.dns.iter().map(String::as_str).find(|d| {
+        d.parse::<IpAddr>().is_ok_and(|ip| {
+            is_private(ip) && ((ip.is_ipv4() && has_v4) || (ip.is_ipv6() && has_v6))
+        })
+    })
+}
+
+fn addr_family(cidr: &str) -> Option<bool> {
+    let ip = cidr.split('/').next()?.trim().parse::<IpAddr>().ok()?;
+    Some(ip.is_ipv4())
 }
 
 fn is_private(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            let cgnat = a == 100 && (b & 0xc0) == 64;
+            v4.is_private() || v4.is_link_local() || cgnat
+        }
         IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
     }
 }
@@ -161,9 +173,14 @@ mod tests {
     fn only_private_dns_is_taken() {
         let mut w = wg();
         assert_eq!(private_dns(&w), Some("10.8.0.1"));
+        w.dns = vec!["100.64.0.1".into()];
+        assert_eq!(private_dns(&w), Some("100.64.0.1"));
         w.dns = vec!["1.1.1.1".into(), "2606:4700:4700::1111".into()];
         assert_eq!(private_dns(&w), None);
+        // Частный IPv6 без IPv6-адреса интерфейса не берётся.
         w.dns = vec!["fd00::1".into()];
+        assert_eq!(private_dns(&w), None);
+        w.addresses.push("fd00::2/128".into());
         assert_eq!(private_dns(&w), Some("fd00::1"));
         w.dns.clear();
         assert_eq!(private_dns(&w), None);

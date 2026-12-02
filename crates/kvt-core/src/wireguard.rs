@@ -348,10 +348,10 @@ fn validate_awg(awg: &Awg) -> Result<(), &'static str> {
         }
     }
     let get = |k: &str| awg.params.get(k).and_then(|v| v.parse::<u64>().ok());
-    if let (Some(min), Some(max)) = (get("jmin"), get("jmax")) {
-        if min > max {
-            return Err("Jmin");
-        }
+    match (get("jmin"), get("jmax")) {
+        (Some(_), None) => return Err("Jmax"),
+        (Some(min), Some(max)) if min > max => return Err("Jmin"),
+        _ => {}
     }
     if awg.ignored.len() > 64
         || awg
@@ -552,6 +552,13 @@ mod tests {
             ignored: vec![],
         });
         assert_eq!(validate(&order), Err("Jmin"));
+
+        let mut missing_jmax = wg.clone();
+        missing_jmax.awg = Some(Awg {
+            params: [("jmin".to_owned(), "50".to_owned())].into(),
+            ignored: vec![],
+        });
+        assert_eq!(validate(&missing_jmax), Err("Jmax"));
     }
 
     #[test]
