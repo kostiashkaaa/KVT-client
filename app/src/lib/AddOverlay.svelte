@@ -2,6 +2,7 @@
   // Панель добавления подписки поверх текущего экрана: список под ней остаётся на месте.
   // Закрытие — по клику мимо панели и по Esc; сама форма — AddSubscription.
   import { fade } from "svelte/transition";
+  import { modal } from "./a11y";
   import AddSubscription from "./AddSubscription.svelte";
   import Banner from "./Banner.svelte";
 
@@ -23,8 +24,9 @@
   class="overlay"
   role="dialog"
   aria-modal="true"
-  aria-labelledby="add-title"
+  aria-labelledby="add-dialog-title"
   tabindex="-1"
+  use:modal
   transition:fade={{ duration: 150 }}
   onclick={(e) => {
     if (e.target === e.currentTarget) onclose();

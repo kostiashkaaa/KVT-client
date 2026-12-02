@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "./i18n";
+  import { radioKeys } from "./a11y";
   import Flag from "./Flag.svelte";
   import Icon from "./Icon.svelte";
   import ServerName from "./ServerName.svelte";
@@ -98,12 +99,12 @@
   const modeIndex = $derived(Math.max(0, modes.findIndex((m) => m.id === mode)));
 </script>
 
-<section class="card status" aria-live="polite">
+<section class="card status">
   <div class="state">
     <span class="dot {tone}" aria-hidden="true"></span>
     <div class="text">
       <!-- Новый статус проявляется, а не подменяет прежний скачком. -->
-      <h2>{#key title}<span class="appear">{title}</span>{/key}</h2>
+      <h2 aria-live="polite">{#key title}<span class="appear">{title}</span>{/key}</h2>
       <p class="muted">
         {#if serviceDown && mismatch}
           {t("Похоже, обновление прервалось. Установите KVT заново — настройки и подписки сохранятся.", "The update seems to have been interrupted. Install KVT again — your settings and subscriptions will be kept.")}
@@ -186,7 +187,7 @@
     {/if}
   </div>
 
-  <div class="modes" role="radiogroup" aria-label={t("Режим работы", "Mode")} style:--i={modeIndex}>
+  <div class="modes" role="radiogroup" tabindex="-1" aria-label={t("Режим работы", "Mode")} style:--i={modeIndex} onkeydown={radioKeys}>
     <span class="thumb" aria-hidden="true"></span>
     {#each modes as m (m.id)}
       <button

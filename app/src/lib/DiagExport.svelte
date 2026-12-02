@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "./i18n";
   import { fade } from "svelte/transition";
+  import { modal } from "./a11y";
   import Icon from "./Icon.svelte";
   import { diagPreview, diagSave, type DiagFile } from "./api";
 
@@ -54,19 +55,10 @@
   function close() {
     if (saving) return;
     open = false;
-    // Фокус возвращается на кнопку, с которой открыли окно.
-    opener?.focus();
-  }
-
-  let opener = $state<HTMLButtonElement>();
-
-  /** Фокус в окно при открытии: так работают Esc и Tab, а не кнопки под затемнением. */
-  function focusOnOpen(node: HTMLElement) {
-    node.focus();
   }
 </script>
 
-<button class="btn" bind:this={opener} onclick={start}><Icon name="log" size={16} />{t("Сохранить диагностику", "Save diagnostics")}</button>
+<button class="btn" onclick={start}><Icon name="log" size={16} />{t("Сохранить диагностику", "Save diagnostics")}</button>
 
 {#if open}
   <div
@@ -75,7 +67,7 @@
     aria-modal="true"
     aria-labelledby="diag-title"
     tabindex="-1"
-    use:focusOnOpen
+    use:modal
     transition:fade={{ duration: 150 }}
     onclick={(e) => {
       if (e.target === e.currentTarget) close();

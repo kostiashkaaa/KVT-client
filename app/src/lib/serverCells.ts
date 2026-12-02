@@ -2,8 +2,8 @@
 // списка на главной и списка серверов в карточке подписки. Чистые функции; `t()` зовётся
 // внутри них, а не на уровне модуля — язык окна ставится до монтирования.
 
-import { t } from "./i18n";
-import type { Outcome, QuickResult, ServerSummary } from "./api";
+import { locale, t } from "./i18n";
+import type { Outcome, QuickResult, ServerSummary, SubscriptionInfo } from "./api";
 
 export type Cell = { text: string; tone: "" | "good" | "bad" | "muted" | "warn"; hint: string };
 
@@ -59,4 +59,96 @@ export function latency(r: QuickResult | undefined): Cell {
 export function serverLabel(s: ServerSummary): string {
   const parts = [s.protocol, s.transport, s.security].filter((p) => p && p !== "none" && p !== "tcp" && p !== "udp");
   return parts.join(" · ").toUpperCase();
+}
+
+export type ServerSort = "default" | "ping" | "result";
+
+function serverRank(
+  key: string,
+  sort: Exclude<ServerSort, "default">,
+  outcomes: Record<string, Outcome>,
+  results: Record<string, QuickResult>,
+): [tier: number, ms: number] {
+  const o = outcomes[key];
+  const r = results[key];
+  if (sort === "ping") {
+    if (o?.kind === "checked") {
+      if (o.verdict === "works") return o.latency_ms != null ? [0, o.latency_ms] : [1, 0];
+      if (o.verdict === "slow") return o.latency_ms != null ? [0, o.latency_ms] : [1, 1];
+      return [3, 0];
+    }
+    if (o?.kind === "deferred") return [2, 0];
+    if (r?.kind === "reachable") return [0, r.latency_ms];
+    if (r?.kind === "unreachable" || r?.kind === "dns_failed") return [3, 0];
+    return [2, 0];
+  }
+  if (o?.kind === "checked") {
+    const ms = o.latency_ms ?? Number.MAX_SAFE_INTEGER;
+    switch (o.verdict) {
+      case "works":
+        return [0, ms];
+      case "slow":
+        return [1, ms];
+      case "tls_frozen":
+      case "data_frozen":
+      case "rejected":
+        return [4, ms];
+      default:
+        return [5, 0];
+    }
+  }
+  if (o?.kind === "deferred") return [3, 0];
+  if (r?.kind === "reachable") return [2, r.latency_ms];
+  if (r?.kind === "unreachable" || r?.kind === "dns_failed") return [5, 0];
+  return [3, 0];
+}
+
+/** Подходит ли сервер под быстрый фильтр «Только рабочие» по итогам последней проверки. */
+export function isWorkingServer(
+  key: string,
+  outcomes: Record<string, Outcome>,
+  results: Record<string, QuickResult>,
+): boolean {
+  const o = outcomes[key];
+  if (o) return o.kind === "checked" && (o.verdict === "works" || o.verdict === "slow");
+  const r = results[key];
+  return r?.kind === "reachable";
+}
+
+const GB = 2 ** 30;
+const gb = (bytes: number) => (bytes / GB).toLocaleString(locale(), { maximumFractionDigits: 1 });
+
+/** «34 из 100 ГБ · до 19 декабря»; срок подсвечивается, когда кончается. */
+export function groupMetaParts(m: SubscriptionInfo): { text: string; soon: boolean }[] {
+  const parts: { text: string; soon: boolean }[] = [];
+  if (m.usedBytes != null && m.totalBytes) {
+    parts.push({
+      text: t(`${gb(m.usedBytes)} из ${gb(m.totalBytes)} ГБ`, `${gb(m.usedBytes)} of ${gb(m.totalBytes)} GB`),
+      soon: false,
+    });
+  }
+  if (m.expire != null) {
+    const days = Math.ceil((m.expire * 1000 - Date.now()) / 86_400_000);
+    if (days < 0) parts.push({ text: t("закончилась", "expired"), soon: true });
+    else if (days === 0) parts.push({ text: t("заканчивается сегодня", "expires today"), soon: true });
+    else {
+      const date = new Date(m.expire * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long" });
+      parts.push({ text: t(`до ${date}`, `until ${date}`), soon: days <= 3 });
+    }
+  }
+  return parts;
+}
+
+/** Сортировка серверов группы без изменения исходного порядка при равных показателях. */
+export function sortServers(
+  servers: ServerSummary[],
+  sort: ServerSort,
+  outcomes: Record<string, Outcome>,
+  results: Record<string, QuickResult>,
+): ServerSummary[] {
+  if (sort === "default" || servers.length < 2) return servers;
+  return servers
+    .map((s, idx) => ({ s, idx, rank: serverRank(s.key, sort, outcomes, results) }))
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.idx - b.idx)
+    .map((x) => x.s);
 }

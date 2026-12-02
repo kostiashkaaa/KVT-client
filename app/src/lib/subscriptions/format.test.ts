@@ -186,6 +186,14 @@ describe("trouble", () => {
     const s = sub({ lastError: "No answer!", servers: 5 });
     expect(trouble(s, sec(NOW) - 2 * HOUR)).toBe("Not updated 2 h ago: No answer. Servers from the previous version still work.");
   });
+
+  it("пустая причина не оставляет двоеточие с точкой", () => {
+    expect(trouble(sub({ lastError: "  ", servers: 0 }), sec(NOW) - 2 * HOUR)).toBe("Не обновилась 2 ч назад.");
+    setLang("en");
+    expect(trouble(sub({ lastError: "", servers: 2 }), sec(NOW) - 2 * HOUR)).toBe(
+      "Not updated 2 h ago. Servers from the previous version still work.",
+    );
+  });
 });
 
 describe("customized", () => {

@@ -1,9 +1,20 @@
+<script lang="ts" module>
+  import type { SiteReport } from "../api";
+
+  // Адрес и итог проверки живут дольше вкладки, как в «Проверке DNS».
+  const st = $state({
+    host: "",
+    running: false,
+    report: null as SiteReport | null,
+    error: null as string | null,
+  });
+</script>
+
 <script lang="ts">
   import { t } from "../i18n";
   import {
     siteCheck,
     type SitePath,
-    type SiteReport,
     type SiteRunning,
     type SiteVerdict,
   } from "../api";
@@ -11,22 +22,17 @@
   // «Почему не работает?» для одного сайта. Вердикты и совет приходят из Rust
   // (`kvt_core::sitecheck`, пробы — `sitecheck` в kvt-app); здесь только показ.
 
-  let host = $state("");
-  let running = $state(false);
-  let report = $state<SiteReport | null>(null);
-  let error = $state<string | null>(null);
-
   async function run() {
-    if (running || !host.trim()) return;
-    running = true;
-    error = null;
-    report = null;
+    if (st.running || !st.host.trim()) return;
+    st.running = true;
+    st.error = null;
+    st.report = null;
     try {
-      report = await siteCheck(host);
+      st.report = await siteCheck(st.host);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      st.error = e instanceof Error ? e.message : String(e);
     } finally {
-      running = false;
+      st.running = false;
     }
   }
 
@@ -117,20 +123,21 @@
         aria-label={t("Адрес сайта", "Site address")}
         autocomplete="off"
         spellcheck="false"
-        bind:value={host}
+        bind:value={st.host}
       />
-      <button class="btn btn-primary" type="submit" disabled={running || !host.trim()}>
-        {#if running}<span class="spinner" aria-hidden="true"></span>{/if}
-        {running ? t("Проверяем…", "Checking…") : t("Проверить", "Check")}
+      <button class="btn btn-primary" type="submit" disabled={st.running || !st.host.trim()}>
+        {#if st.running}<span class="spinner" aria-hidden="true"></span>{/if}
+        {st.running ? t("Проверяем…", "Checking…") : t("Проверить", "Check")}
       </button>
     </form>
   </div>
 
-  {#if error}
-    <p class="caption error-text">{error}</p>
+  {#if st.error}
+    <p class="caption error-text">{st.error}</p>
   {/if}
 
-  {#if report}
+  {#if st.report}
+    {@const report = st.report}
     <ul class="paths">
       {#each report.paths as p}
         <li>

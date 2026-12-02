@@ -13,6 +13,7 @@
     type ZapretInfo,
   } from "../api";
   import { pick } from "../zapretStore.svelte";
+  import ZapretTgInfo from "./ZapretTgInfo.svelte";
 
   let {
     confirmRepair = $bindable(),
@@ -188,6 +189,8 @@
   <p class="caption">
     {t("zapret работает через драйвер WinDivert. Антивирус Касперского помечает его как RiskTool — добавьте папку KVT в исключения. Античиты некоторых игр тоже реагируют на WinDivert: на время игры выберите режим «VPN». Стратегии и winws — проекты Flowseal/zapret-discord-youtube и bol-van/zapret (MIT).", "zapret works through the WinDivert driver. Kaspersky antivirus flags it as RiskTool — add the KVT folder to exclusions. Some games' anti-cheats also react to WinDivert: switch to VPN mode while playing. Strategies and winws come from the Flowseal/zapret-discord-youtube and bol-van/zapret projects (MIT).")}
   </p>
+
+  <ZapretTgInfo />
 </section>
 
 <style>

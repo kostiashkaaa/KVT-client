@@ -1,10 +1,13 @@
 <script lang="ts">
   import { t } from "./i18n";
+  import { radioKeys } from "./a11y";
   import {
     checkRouteTarget,
+    explainRoute,
     listCatalog,
     type ListAction,
     type ListInfo,
+    type RouteExplain,
   } from "./api";
   import Icon from "./Icon.svelte";
   import SiteList from "./SiteList.svelte";
@@ -69,6 +72,39 @@
     { value: "direct", title: t("Напрямую", "Direct"), tone: "ok" },
     { value: "block", title: t("Блокировать", "Block"), tone: "danger" },
   ];
+
+  // --- Проверка маршрута домена ---
+  let probeTarget = $state("");
+  let probeResult = $state<RouteExplain | null>(null);
+  let probeError = $state<string | null>(null);
+  let probing = $state(false);
+
+  async function runExplain() {
+    if (probing || !probeTarget.trim()) return;
+    probing = true;
+    probeError = null;
+    try {
+      probeResult = await explainRoute(probeTarget, $state.snapshot(choice.routing));
+    } catch (e) {
+      probeResult = null;
+      probeError = e instanceof Error ? e.message : String(e);
+    } finally {
+      probing = false;
+    }
+  }
+
+  function actionBadge(a: RouteExplain["action"]): { label: string; tone: string } {
+    switch (a) {
+      case "proxy":
+        return { label: t("Через VPN", "Via VPN"), tone: "proxy" };
+      case "direct":
+        return { label: t("Напрямую", "Direct"), tone: "direct" };
+      case "zapret":
+        return { label: t("Через zapret", "Via zapret"), tone: "zapret" };
+      case "block":
+        return { label: t("Заблокирован", "Blocked"), tone: "block" };
+    }
+  }
 </script>
 
 <div class="page">
@@ -104,7 +140,7 @@
     </div>
 
     <h2 class="spaced">{t("Всё остальное", "Everything else")}</h2>
-    <div class="segmented" role="radiogroup" aria-label={t("Трафик вне списков", "Traffic outside the lists")}>
+    <div class="segmented" role="radiogroup" tabindex="-1" aria-label={t("Трафик вне списков", "Traffic outside the lists")} onkeydown={radioKeys}>
       <button
         role="radio"
         aria-checked={choice.routing.everythingElse === "proxy"}
@@ -149,6 +185,36 @@
         ? t("Например, сайт, который не пускает с VPN, — напрямую.", "For example, a site that blocks VPN users — direct.")
         : t("Например, заблокированный сайт, которого нет в списках, — через VPN.", "For example, a blocked site that isn't in the lists — via VPN.")}
     />
+  </section>
+
+  <section class="card block">
+    <h2>{t("Куда пойдёт сайт?", "Where will a site go?")}</h2>
+    <p class="muted intro">
+      {t("Мгновенная проверка по текущим правилам без запросов в сеть.", "Instant check against your current rules without network requests.")}
+    </p>
+    <form class="ask" onsubmit={(e) => { e.preventDefault(); void runExplain(); }}>
+      <input
+        type="text"
+        placeholder={t("example.com или 192.168.1.1", "example.com or 192.168.1.1")}
+        aria-label={t("Домен или IP для проверки", "Domain or IP to check")}
+        autocomplete="off"
+        spellcheck="false"
+        bind:value={probeTarget}
+      />
+      <button class="btn" type="submit" disabled={probing || !probeTarget.trim()}>{t("Проверить", "Check")}</button>
+    </form>
+    {#if probeError}
+      <p class="caption error-text">{probeError}</p>
+    {:else if probeResult}
+      {@const badge = actionBadge(probeResult.action)}
+      <div class="explain appear">
+        <span class="badge {badge.tone}">{badge.label}</span>
+        <span><strong>{probeResult.host}</strong> — {probeResult.hint}</span>
+      </div>
+      {#if probeResult.note}
+        <p class="caption">{probeResult.note}</p>
+      {/if}
+    {/if}
   </section>
 
   <section class="card block">
@@ -391,6 +457,68 @@
 
   .link {
     min-height: 28px;
+  }
+
+  .ask {
+    display: flex;
+    gap: var(--space-2);
+  }
+
+  .ask input {
+    flex: 1;
+    max-width: 320px;
+    height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--stroke);
+    border-bottom-color: var(--text-3);
+    border-radius: var(--radius-s);
+    background: var(--surface);
+    user-select: text;
+  }
+
+  .ask input:focus {
+    outline: none;
+    border-bottom-color: var(--accent);
+    box-shadow: inset 0 -1px 0 var(--accent);
+  }
+
+  .error-text {
+    margin: 0;
+    color: var(--danger);
+  }
+
+  .explain {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .badge {
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-s);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .badge.proxy {
+    background: var(--accent-subtle);
+    color: var(--accent);
+  }
+
+  .badge.direct {
+    background: var(--ok-subtle);
+    color: var(--ok);
+  }
+
+  .badge.zapret {
+    background: var(--warn-subtle);
+    color: var(--warn);
+  }
+
+  .badge.block {
+    background: var(--danger-subtle);
+    color: var(--danger);
   }
 
   .hint {

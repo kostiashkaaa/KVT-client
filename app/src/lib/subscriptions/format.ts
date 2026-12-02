@@ -116,7 +116,8 @@ export function skippedSummary(s: SubscriptionItem, skipped: number): string {
 
 /** Причина неудачного обновления одной фразой, с точкой в конце. */
 export function trouble(s: SubscriptionItem, at: number): string {
-  const reason = s.lastError?.trim().replace(/[.!]*$/, ".") ?? "";
+  const raw = s.lastError?.trim().replace(/[.!]+$/, "") ?? "";
+  const reason = raw ? `: ${raw}.` : ".";
   const old = s.servers > 0 ? t(" Пока работают серверы из прошлой версии.", " Servers from the previous version still work.") : "";
-  return t(`Не обновилась ${ago(at)}: ${reason}${old}`, `Not updated ${ago(at)}: ${reason}${old}`);
+  return t(`Не обновилась ${ago(at)}${reason}${old}`, `Not updated ${ago(at)}${reason}${old}`);
 }

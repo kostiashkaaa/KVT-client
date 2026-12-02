@@ -20,6 +20,7 @@
   /** Что не вышло с картинкой (или «ищу»); пусто — подсказка про найденное. */
   let note = $state("");
   let fileInput = $state<HTMLInputElement>();
+  let textFileInput = $state<HTMLInputElement>();
 
   function focus(node: HTMLTextAreaElement) {
     if (oncancel) node.focus();
@@ -126,11 +127,34 @@
     }
   }
 
+  const MAX_TEXT_FILE = 256 * 1024;
+
   function pickFile(e: Event & { currentTarget: HTMLInputElement }) {
     const file = e.currentTarget.files?.[0];
     // Тот же файл можно выбрать ещё раз: без сброса событие не повторится.
     e.currentTarget.value = "";
     if (file) void scan(file);
+  }
+
+  async function pickTextFile(e: Event & { currentTarget: HTMLInputElement }) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = "";
+    if (!file) return;
+    if (file.size > MAX_TEXT_FILE) {
+      note = t("Файл больше 256 КБ — не похоже на конфиг или список ключей.", "File is over 256 KB — doesn't look like a config or key list.");
+      return;
+    }
+    try {
+      const text = (await file.text()).trim();
+      if (!text) {
+        note = t("Выбранный файл пуст.", "The selected file is empty.");
+        return;
+      }
+      value = value.trim() ? `${value.trimEnd()}\n${text}` : text;
+      note = "";
+    } catch {
+      note = t("Не удалось прочитать файл.", "Couldn't read the file.");
+    }
   }
 
   // Ctrl+V с картинкой в буфере: текст вставляется как обычно, картинку читаем сами.
@@ -190,7 +214,7 @@
 
 <section class="card empty" class:dialog={!!oncancel} {onpaste}>
   <div class="icon" aria-hidden="true"><Icon name="shield" size={32} /></div>
-  <h2 id="add-title">{oncancel ? t("Добавить подписку или ключ", "Add a subscription or key") : t("Добавьте подписку", "Add a subscription")}</h2>
+  <h2 id={oncancel ? "add-dialog-title" : "add-inline-title"}>{oncancel ? t("Добавить подписку или ключ", "Add a subscription or key") : t("Добавьте подписку", "Add a subscription")}</h2>
   <p class="muted">
     {t("Ссылка на подписку (https://…), ключи серверов, конфиг Xray / sing-box или .conf WireGuard / AmneziaWG. Можно несколько сразу и вместе с текстом из письма провайдера — KVT найдёт нужное. QR-код — из файла, из буфера обмена или прямо с экрана.", "A subscription link (https://…), server keys, an Xray / sing-box config or a WireGuard / AmneziaWG .conf. You can paste several at once, even with the text of your provider's email — KVT will find what it needs. A QR code works too — from a file, the clipboard or right from the screen.")}
   </p>
@@ -228,6 +252,15 @@
       <button class="btn" disabled={busy} onclick={oncancel}>{t("Отмена", "Cancel")}</button>
     {/if}
     <input bind:this={fileInput} class="file" type="file" accept="image/*" tabindex="-1" aria-hidden="true" onchange={pickFile} />
+    <input bind:this={textFileInput} class="file" type="file" accept=".conf,.txt,.json,text/plain,application/json" tabindex="-1" aria-hidden="true" onchange={pickTextFile} />
+    <button
+      class="btn"
+      disabled={busy || scanning}
+      title={t("Открыть файл .conf или список ключей", "Open a .conf file or key list")}
+      onclick={() => textFileInput?.click()}
+    >
+      <Icon name="log" size={16} />{t("Файл .conf", ".conf file")}
+    </button>
     <button
       class="btn"
       disabled={busy || scanning}

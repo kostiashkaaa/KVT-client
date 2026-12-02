@@ -76,6 +76,8 @@
 
   /** Открыта панель добавления (кнопка «+»). */
   let adding = $state(false);
+  /** Идёт загрузка и разбор новой подписки (не блокирует кнопку подключения). */
+  let addBusy = $state(false);
   /** Ошибка добавления подписки — показывается рядом с формой, а не на главной. */
   let addError = $state<string | null>(null);
 
@@ -184,15 +186,13 @@
   }
 
   function closeAdd() {
-    if (conn.busy) return;
+    if (addBusy) return;
     adding = false;
     addError = null;
   }
 
   async function add(body: string) {
-    // Общий флаг «окно выполняет действие», как у подключения: пока добавляется
-    // подписка, опрос и переподключение не мешают.
-    conn.busy = true;
+    addBusy = true;
     addError = null;
     try {
       const result = await addSubscription(body);
@@ -218,7 +218,7 @@
     } catch (e) {
       addError = message(e);
     } finally {
-      conn.busy = false;
+      addBusy = false;
     }
   }
 </script>
@@ -272,7 +272,7 @@
       {#if hasServers()}
         <ServerList onadd={() => (adding = true)} />
       {:else}
-        <AddSubscription onadd={add} busy={conn.busy} />
+        <AddSubscription onadd={add} busy={addBusy} />
         {#if addError && !adding}
           <Banner>{addError}</Banner>
         {/if}
@@ -314,7 +314,7 @@
 
 {#if adding}
   <!-- Панель добавления поверх текущего экрана: список остаётся на месте. -->
-  <AddOverlay busy={conn.busy} {addError} onadd={add} onclose={closeAdd} />
+  <AddOverlay busy={addBusy} {addError} onadd={add} onclose={closeAdd} />
 {/if}
 
 <style>

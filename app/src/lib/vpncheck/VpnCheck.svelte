@@ -1,23 +1,34 @@
+<script lang="ts" module>
+  import type { VpnReport } from "../api";
+
+  // Итог живёт дольше вкладки: при переключении разделов проверка не пропадает.
+  const st = $state({
+    running: false,
+    report: null as VpnReport | null,
+    error: null as string | null,
+  });
+</script>
+
 <script lang="ts">
   import { t } from "../i18n";
   import Flag from "../Flag.svelte";
-  import { vpnCheck, type SitePath, type SiteRunning, type VpnReport, type VpnSide } from "../api";
+  import { vpnCheck, type SitePath, type SiteRunning, type VpnSide } from "../api";
 
   // «Проверить VPN»: адрес и страна выхода и замер скорости — через VPN и
   // напрямую. Данные приходят из Rust (`kvt_core::vpncheck`, запросы — `vpncheck`
   // в kvt-app); здесь только показ. Пути и подписи — как у проверки одного сайта.
 
-  let running = $state(false);
-  let report = $state<VpnReport | null>(null);
-
   async function run() {
-    if (running) return;
-    running = true;
-    report = null;
+    if (st.running) return;
+    st.running = true;
+    st.error = null;
+    st.report = null;
     try {
-      report = await vpnCheck();
+      st.report = await vpnCheck();
+    } catch (e) {
+      st.error = e instanceof Error ? e.message : String(e);
     } finally {
-      running = false;
+      st.running = false;
     }
   }
 
@@ -68,13 +79,18 @@
         )}
       </p>
     </div>
-    <button class="btn btn-primary" disabled={running} onclick={() => void run()}>
-      {#if running}<span class="spinner" aria-hidden="true"></span>{/if}
-      {running ? t("Проверяем…", "Checking…") : t("Проверить", "Check")}
+    <button class="btn btn-primary" disabled={st.running} onclick={() => void run()}>
+      {#if st.running}<span class="spinner" aria-hidden="true"></span>{/if}
+      {st.running ? t("Проверяем…", "Checking…") : t("Проверить", "Check")}
     </button>
   </div>
 
-  {#if report}
+  {#if st.error}
+    <p class="caption error-text">{st.error}</p>
+  {/if}
+
+  {#if st.report}
+    {@const report = st.report}
     <ul class="sides">
       {#each report.sides as s}
         {@const v = sideText(s.side)}
@@ -168,6 +184,11 @@
 
   .muted {
     color: var(--text-3);
+  }
+
+  .error-text {
+    margin: 0;
+    color: var(--danger);
   }
 
   .ok {

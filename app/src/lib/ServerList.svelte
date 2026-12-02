@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { locale, t } from "./i18n";
+  import { t } from "./i18n";
   import { slide } from "svelte/transition";
   import Icon from "./Icon.svelte";
-  import Flag, { country } from "./Flag.svelte";
-  import ServerName, { parts } from "./ServerName.svelte";
-  import type { ServerSummary, SubscriptionInfo } from "./api";
-  import { latency, outcomeCell, serverLabel, type Cell } from "./serverCells";
+  import { country } from "./Flag.svelte";
+  import { parts } from "./ServerName.svelte";
+  import { type ServerSummary } from "./api";
+  import { groupMetaParts, isWorkingServer, latency, outcomeCell, sortServers, type Cell, type ServerSort } from "./serverCells";
   import { choice } from "./choiceStore.svelte";
+  import { conn, connect, isActive } from "./connectionStore.svelte";
   import { checks, subs } from "./subscriptionsStore.svelte";
+  import ServerRow from "./servers/ServerRow.svelte";
+  import ServerToolbar from "./servers/ServerToolbar.svelte";
 
   // Список, выбор и проверки берутся из сторов окна; у списка один проп — «+»,
   // открывающий панель добавления (ею владеет окно).
@@ -39,6 +42,14 @@
     }
   }
 
+  function activateServer(key: string) {
+    choice.selected = key;
+    if (choice.mode === "zapret") choice.mode = "vpn";
+    if (!conn.busy && (!isActive(conn.status) || conn.connectedWith?.server === key)) {
+      void connect();
+    }
+  }
+
   function cell(group: string, key: string): Cell {
     const o = outcomes[key];
     if (o) return outcomeCell(o);
@@ -48,30 +59,6 @@
 
   /** Названия серверов по ключу — для пометки «тот же сервер, что …». */
   const names = $derived(new Map(groups.flatMap((g) => g.servers.map((s) => [s.key, s.name] as const))));
-
-  const GB = 2 ** 30;
-  const gb = (bytes: number) => (bytes / GB).toLocaleString(locale(), { maximumFractionDigits: 1 });
-
-  function usage(m: SubscriptionInfo): string | null {
-    if (m.usedBytes == null || !m.totalBytes) return null;
-    return t(`${gb(m.usedBytes)} из ${gb(m.totalBytes)} ГБ`, `${gb(m.usedBytes)} of ${gb(m.totalBytes)} GB`);
-  }
-
-  /** «34 из 100 ГБ · до 19 декабря»; срок подсвечивается, когда кончается. */
-  function metaParts(m: SubscriptionInfo): { text: string; soon: boolean }[] {
-    const used = usage(m);
-    const exp = expiry(m);
-    return [...(used ? [{ text: used, soon: false }] : []), ...(exp ? [exp] : [])];
-  }
-
-  function expiry(m: SubscriptionInfo): { text: string; soon: boolean } | null {
-    if (m.expire == null) return null;
-    const days = Math.ceil((m.expire * 1000 - Date.now()) / 86_400_000);
-    if (days < 0) return { text: t("закончилась", "expired"), soon: true };
-    if (days === 0) return { text: t("заканчивается сегодня", "expires today"), soon: true };
-    const date = new Date(m.expire * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long" });
-    return { text: t(`до ${date}`, `until ${date}`), soon: days <= 3 };
-  }
 
   // Свёрнутые группы запоминаются на этом компьютере (только вид, не настройка).
   const COLLAPSED_KEY = "kvt.collapsed";
@@ -95,15 +82,43 @@
 
   const total = $derived(groups.reduce((n, g) => n + g.servers.length, 0));
 
-  /** Поиск появляется, когда серверов много; ищет сразу во всех группах. */
-  const SEARCH_FROM = 8;
+  /** Сортировка серверов внутри групп запоминается на этом компьютере. */
+  const SORT_KEY = "kvt.sort";
+  function loadSort(): ServerSort {
+    try {
+      const v = localStorage.getItem(SORT_KEY);
+      if (v === "ping" || v === "result") return v;
+    } catch {
+      /* хранилище недоступно */
+    }
+    return "default";
+  }
+  let sort = $state<ServerSort>(loadSort());
+  function setSort(next: ServerSort) {
+    sort = next;
+    try {
+      localStorage.setItem(SORT_KEY, next);
+    } catch {
+      /* хранилище недоступно — просто не запомним */
+    }
+  }
+
   let query = $state("");
+  let bodyEl = $state<HTMLElement | null>(null);
+  let onlyWorking = $state(false);
+  const hasChecks = $derived(Object.keys(results).length > 0 || Object.keys(outcomes).length > 0);
+  const activeWorkingFilter = $derived(hasChecks && onlyWorking);
   const searching = $derived(query.trim().length > 0);
   const visible = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return groups
-      .map((g) => ({ g, servers: q ? g.servers.filter((s) => matches(s, q)) : g.servers }))
-      .filter(({ servers }) => !q || servers.length > 0);
+      .map((g) => {
+        const filtered = g.servers.filter(
+          (s) => (!q || matches(s, q)) && (!activeWorkingFilter || isWorkingServer(s.key, outcomes, results)),
+        );
+        return { g, servers: sortServers(filtered, sort, outcomes, results) };
+      })
+      .filter(({ servers }) => (!q && !activeWorkingFilter) || servers.length > 0);
   });
   /** Поиск по названию, а ещё по странам его флагов — коду («ee») или названию («эстония»). */
   function matches(s: ServerSummary, q: string): boolean {
@@ -113,6 +128,26 @@
   }
   const found = $derived(visible.reduce((n, v) => n + v.servers.length, 0));
 
+  function onListKey(e: KeyboardEvent) {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    const list = e.currentTarget as HTMLElement | null;
+    if (!list) return;
+    const options = [...list.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    if (options.length === 0) return;
+    const idx = options.findIndex((o) => o === document.activeElement);
+    if (idx < 0) return;
+    e.preventDefault();
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? options.length - 1
+          : e.key === "ArrowDown"
+            ? Math.min(options.length - 1, idx + 1)
+            : Math.max(0, idx - 1);
+    options[next]?.focus();
+  }
+
   // Длинные подписки (тысячи серверов) рисуются порциями: сначала PAGE строк,
   // следующая порция — когда прокрутка доходит до конца отрисованного. Иначе 10 000
   // строк — это 70 000 элементов, и окно замирает на секунды при каждом обновлении.
@@ -120,6 +155,8 @@
   let limits = $state<Record<string, number>>({});
   $effect(() => {
     void query;
+    void sort;
+    void activeWorkingFilter;
     limits = {};
   });
   const limitOf = (id: string) => limits[id] ?? PAGE;
@@ -127,12 +164,13 @@
     limits = { ...limits, [id]: limitOf(id) + PAGE };
   }
 
-  /** Конец отрисованной части попал в окно (с запасом в экран) — дорисовать. */
+  /** Конец отрисованной части попал в область прокрутки (с запасом) — дорисовать. */
   function more(node: HTMLElement, onvisible: () => void) {
     let callback = onvisible;
+    const root = bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight + 2 ? bodyEl : null;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) callback();
-    }, { rootMargin: "600px 0px" });
+    }, { root, rootMargin: "600px 0px" });
     observer.observe(node);
     return {
       update(next: () => void) {
@@ -146,44 +184,43 @@
 </script>
 
 <section class="card list">
-  <header class="toolbar">
-    <h2>{t("Серверы", "Servers")}</h2>
-    <span class="caption">{total}</span>
-    {#if total > SEARCH_FROM}
-      <input
-        class="search"
-        type="search"
-        placeholder={t("Поиск по всем подпискам", "Search all subscriptions")}
-        aria-label={t("Поиск сервера", "Search servers")}
-        autocomplete="off"
-        spellcheck="false"
-        bind:value={query}
-      />
-      {#if searching}<span class="caption">{t(`${found} из ${total}`, `${found} of ${total}`)}</span>{/if}
-    {/if}
-    <button class="btn add" onclick={onadd} title={t("Добавить подписку или ключ", "Add a subscription or key")} aria-label={t("Добавить подписку или ключ", "Add a subscription or key")}>
-      <Icon name="plus" size={16} />
-    </button>
-  </header>
+  <ServerToolbar
+    {total}
+    {found}
+    {searching}
+    {hasChecks}
+    {sort}
+    onsort={setSort}
+    bind:query
+    bind:onlyWorking
+    {onadd}
+  />
 
   <!-- В двух колонках список прокручивается здесь, под неподвижной шапкой; в одной —
        вместе со страницей (шапка прилипает к верху окна). -->
-  <div class="body">
-  {#if searching && visible.length === 0}
-    <p class="empty caption">{t("Ничего не найдено", "Nothing found")}</p>
+  <div class="body" bind:this={bodyEl}>
+  {#if (searching || activeWorkingFilter) && visible.length === 0}
+    <p class="empty caption">
+      {activeWorkingFilter && !searching
+        ? t("Рабочих серверов по итогам проверки нет.", "No working servers from the check results.")
+        : t("Ничего не найдено", "Nothing found")}
+      {#if activeWorkingFilter}
+        <button class="btn ghost" onclick={() => (onlyWorking = false)}>{t("Показать все", "Show all")}</button>
+      {/if}
+    </p>
   {/if}
 
   {#each visible as { g, servers } (g.id)}
-    {@const open = searching || !collapsed.includes(g.id)}
+    {@const open = searching || activeWorkingFilter || !collapsed.includes(g.id)}
     <div class="group">
       <div class="group-head">
-        <button class="toggle" aria-expanded={open} onclick={() => toggle(g.id)} disabled={searching}>
+        <button class="toggle" aria-expanded={open} onclick={() => toggle(g.id)} disabled={searching || activeWorkingFilter}>
           <span class="chevron" class:closed={!open}><Icon name="chevron" size={16} /></span>
           <span class="group-title">{g.title}</span>
           <span class="caption">{g.servers.length}</span>
         </button>
         <span class="caption meta">
-          {#each metaParts(g.meta) as part, i (i)}{#if i > 0}{" · "}{/if}<span class:soon={part.soon}
+          {#each groupMetaParts(g.meta) as part, i (i)}{#if i > 0}{" · "}{/if}<span class:soon={part.soon}
               >{part.text}</span
             >{/each}
         </span>
@@ -228,58 +265,22 @@
           <!-- Текст провайдера выводится только как текст, без разметки. -->
           <p class="announce">{g.meta.announce}</p>
         {/if}
-        <ul role="listbox" aria-label={g.title}>
+        <ul role="listbox" aria-label={g.title} onkeydown={onListKey}>
           {#each servers.slice(0, limitOf(g.id)) as s (s.key)}
-            {@const l = cell(g.id, s.key)}
-            <li class:manual={!g.byUrl}>
-              <button
-                class="row"
-                role="option"
-                aria-selected={selected === s.key}
-                class:selected={selected === s.key}
-                onclick={() => (choice.selected = s.key)}
-              >
-                <Flag code={s.flag} width={24} />
-                <span class="info">
-                  <span class="name"><ServerName name={s.name} /></span>
-                  <span class="sub"
-                    >{serverLabel(s)}{#if s.sameAs && names.has(s.sameAs)}<span
-                        class="same"
-                        title={t("Тот же адрес, порт и ключ — отличается только название. Автопереключение его не перебирает.", "Same address, port and key — only the name differs. Auto-switch skips it.")}
-                        > {t(`· тот же сервер, что «${names.get(s.sameAs)}»`, `· same server as “${names.get(s.sameAs)}”`)}</span
-                      >{/if}</span
-                  >
-                </span>
-                <!-- Новый итог проверки проявляется, а не подменяет прежний скачком. -->
-                {#key l.text}
-                  <span class="latency {l.tone}" title={l.hint}>{l.text}</span>
-                {/key}
-              </button>
-              <!-- Ключ, добавленный вручную, удаляется по одному; подписку провайдер
-                   обновляет сам — её серверы удаляются только всей подпиской. -->
-              {#if !g.byUrl}
-                <button
-                  class="remove"
-                  class:shown={confirmKey === s.key}
-                  title={t("Удалить ключ", "Delete key")}
-                  aria-label={t(`Удалить ключ ${s.name}`, `Delete key ${s.name}`)}
-                  onclick={() => (confirmKey = confirmKey === s.key ? null : s.key)}
-                >
-                  <Icon name="trash" size={16} />
-                </button>
-              {/if}
-            </li>
-            {#if confirmKey === s.key && !g.byUrl}
-              <li class="confirm" transition:slide={{ duration: 150 }}>
-                <span class="caption">
-                  {t(`Удалить ключ «${s.name}»?`, `Delete key “${s.name}”?`)}{#if selected === s.key} {t("Если VPN подключён к нему, он отключится.", "If the VPN is connected to it, it will disconnect.")}{/if}
-                </span>
-                <button class="btn danger" disabled={removing} onclick={() => void remove(s.key)}>
-                  {#if removing}<span class="spinner" aria-hidden="true"></span>{/if}{t("Удалить", "Delete")}
-                </button>
-                <button class="btn" disabled={removing} onclick={() => (confirmKey = null)}>{t("Отмена", "Cancel")}</button>
-              </li>
-            {/if}
+            <ServerRow
+              server={s}
+              cell={cell(g.id, s.key)}
+              selected={selected === s.key}
+              manual={!g.byUrl}
+              sameAsName={s.sameAs ? names.get(s.sameAs) : undefined}
+              confirming={confirmKey === s.key}
+              {removing}
+              onselect={() => (choice.selected = s.key)}
+              onactivate={() => activateServer(s.key)}
+              ontoggleconfirm={() => (confirmKey = confirmKey === s.key ? null : s.key)}
+              onremove={() => void remove(s.key)}
+              oncancelconfirm={() => (confirmKey = null)}
+            />
           {/each}
         </ul>
         {#if servers.length > limitOf(g.id)}
@@ -314,68 +315,12 @@
     scrollbar-width: thin;
   }
 
-  /* Панель с поиском и «+» остаётся на месте, пока прокручивается длинный список. */
-  .toolbar {
-    position: sticky;
-    /* Прилипает к краю окна, а не к отступу страницы: сверху ничего не просвечивает. */
-    top: calc(-1 * var(--page-pad-top, 0px));
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-4) var(--space-5) var(--space-3);
-    border-bottom: 1px solid var(--stroke);
-    border-radius: var(--radius-m) var(--radius-m) 0 0;
-    background: var(--surface);
-  }
-
-  .search {
-    flex: 1;
-    min-width: 0;
-    max-width: 320px;
-    height: 30px;
-    margin-left: var(--space-3);
-    padding: 0 var(--space-3);
-    border: 1px solid var(--stroke);
-    border-bottom-color: var(--text-3);
-    border-radius: var(--radius-s);
-    background: var(--surface);
-    user-select: text;
-    transition: border-color var(--dur-fast) var(--ease);
-  }
-
-  /* Акцентная линия снизу без изменения высоты поля. */
-  .search:focus {
-    outline: none;
-    border-bottom-color: var(--accent);
-    box-shadow: inset 0 -1px 0 var(--accent);
-  }
-
   .more {
     display: flex;
     align-items: center;
     gap: var(--space-3);
     margin: 0;
     padding: var(--space-3) var(--space-5);
-  }
-
-  /* Акцентом, как выбранный режим на главной: на тёмном фоне серая кнопка терялась. */
-  .add {
-    width: 32px;
-    margin-left: auto;
-    padding: 0;
-    border-color: var(--accent);
-    background: var(--accent-subtle);
-    color: var(--accent);
-  }
-
-  .add:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent-subtle), var(--accent) 18%);
-  }
-
-  .add:active:not(:disabled) {
-    background: color-mix(in srgb, var(--accent-subtle), var(--accent) 8%);
-    color: var(--accent);
   }
 
   .empty {
@@ -517,167 +462,6 @@
     margin: 0;
     padding: 0 var(--space-3) var(--space-3);
     list-style: none;
-  }
-
-  .row {
-    --tile: color-mix(in srgb, var(--surface), var(--text) 4%);
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-3);
-    width: 100%;
-    min-height: 52px;
-    padding: 6px var(--space-3);
-    border: 0;
-    border-radius: 6px;
-    background: var(--tile);
-    text-align: left;
-    cursor: pointer;
-    transition:
-      background-color var(--dur-fast) var(--ease),
-      box-shadow var(--dur-fast) var(--ease);
-  }
-
-  .row:hover {
-    background: color-mix(in srgb, var(--surface), var(--text) 8%);
-  }
-
-  .row:active {
-    background: color-mix(in srgb, var(--surface), var(--text) 11%);
-  }
-
-  /* Выбранный — акцентная рамка и подсветка, без отдельной радиокнопки. */
-  .row.selected {
-    background: var(--accent-subtle);
-    box-shadow: inset 0 0 0 1px var(--accent);
-  }
-
-  .row:focus-visible {
-    outline: none;
-    box-shadow: var(--focus);
-  }
-
-  .info {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  /* Эмодзи в названиях (⚡, 🚀) — цветным шрифтом Windows. */
-  .name,
-  .sub {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .name {
-    font-family: var(--font), "Segoe UI Emoji";
-    line-height: 20px;
-  }
-
-  .sub {
-    min-height: 16px;
-    font-size: 12px;
-    line-height: 16px;
-    color: var(--text-3);
-  }
-
-  .latency {
-    min-width: 44px;
-    font-size: 12px;
-    text-align: right;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-2);
-    animation: kvt-fade var(--dur) var(--ease) backwards;
-  }
-
-  .latency.good {
-    color: var(--ok);
-  }
-
-  .latency.bad {
-    color: var(--danger);
-  }
-
-  .latency.warn {
-    color: var(--warn);
-  }
-
-  .latency.muted {
-    color: var(--text-3);
-  }
-
-  /* Корзина у ключа, добавленного вручную: появляется поверх колонки задержки при
-     наведении, строка не меняет ширину и не выбивается из сетки других групп. */
-  li.manual {
-    position: relative;
-  }
-
-  .remove {
-    position: absolute;
-    top: 50%;
-    right: var(--space-2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-s);
-    background: transparent;
-    color: var(--text-2);
-    cursor: pointer;
-    opacity: 0;
-    transform: translateY(-50%);
-    transition:
-      opacity var(--dur-fast) var(--ease),
-      color var(--dur-fast) var(--ease);
-  }
-
-  li.manual:hover .remove,
-  .remove:focus-visible,
-  .remove.shown {
-    opacity: 1;
-  }
-
-  /* Задержка уступает место корзине, пока та видна. */
-  li.manual:hover .latency,
-  li.manual:has(.remove:focus-visible) .latency,
-  li.manual:has(.remove.shown) .latency {
-    visibility: hidden;
-  }
-
-  .remove:hover,
-  .remove.shown {
-    color: var(--danger);
-  }
-
-  .confirm {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    grid-column: 1 / -1;
-    padding: var(--space-1) var(--space-3) var(--space-2);
-  }
-
-  .confirm .caption {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .btn.danger {
-    border-color: transparent;
-    background: var(--danger);
-    color: var(--accent-text);
-  }
-
-  .btn.danger:hover:not(:disabled) {
-    background: var(--danger);
-    opacity: 0.9;
   }
 
   /* Узкая колонка (узкое окно или список рядом с карточкой статуса): срок подписки

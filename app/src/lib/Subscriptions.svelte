@@ -81,7 +81,7 @@
 </script>
 
 <div class="top">
-  <p class="muted">{t("Серверы всех подписок — в одном списке на главной. Здесь — обновление, названия и ключи, добавленные вручную.", "Servers from all subscriptions are in one list on the home page. Here you update them and manage names and manually added keys.")}</p>
+  <p class="muted">{t("Серверы всех подписок — в одном списке на главной. Здесь — обновление и ключи, добавленные вручную.", "Servers from all subscriptions are in one list on the home page. Here you update them and manage manually added keys.")}</p>
   <div class="top-actions">
     {#if byUrl.length > 1}
       <button class="btn" class:busy={refreshingAll} disabled={refreshingAll || refreshing !== null} onclick={refreshAll}>
