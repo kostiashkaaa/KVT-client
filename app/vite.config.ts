@@ -12,7 +12,7 @@ export default defineConfig({
   },
   build: {
     // Две страницы: главное окно и мини-панель из трея (кода окна в ней нет — старт
-    // быстрее, а памяти меньше). `proto.html` — только для разработки, в сборку не входит.
+    // быстрее, а памяти меньше).
     rollupOptions: { input: { main: "index.html", mini: "mini.html" } },
     target: "es2022",
     sourcemap: false,

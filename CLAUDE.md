@@ -16,7 +16,7 @@ kill switch. Rust (Tauri 2) + Svelte 5. Сборка, запуск службы,
 - `app/src` — интерфейс; весь вызов Rust идёт через `app/src/lib/api.ts` — вход, разделы
   в `app/src/lib/api/` (`bridge.ts` — `invoke`/`inTauri`, `preview.ts` — данные превью).
   Две страницы: окно — `index.html` (`src/main.ts`), мини-панель из трея — `mini.html`
-  (`src/mini/`, в превью `/mini.html?demo`; Rust — `tray/panel/`). `proto.html` — прототип.
+  (`src/mini/`, в превью `/mini.html?demo`; Rust — `tray/panel/`).
 - `presets/` — данные (сетевая политика, правила ошибок ядер, `services.json` — сервисы
   для плиток на вкладке «Проверка», `dbip-country.bin` — база стран по IP для флагов,
   вшита в `kvt.exe`, обновляет `scripts/update-dbip.ps1`), не код.
