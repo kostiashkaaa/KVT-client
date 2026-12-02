@@ -23,7 +23,7 @@ KVT.exe (обычные права)
    └─ HTTP: системный Schannel (отпечаток как у Windows/Edge), DoH
                  │ named pipe \\.\pipe\kvt-service (ACL + путь и SHA-256 клиента)
 KVTService (SYSTEM, тонкая)
-├─ запускает одно ядро с собственным TUN: xray.exe или sing-box.exe
+├─ запускает одно ядро с собственным TUN: xray.exe, sing-box.exe или sing-box-awg.exe
 ├─ winws.exe (zapret Flowseal) — в режимах Zapret/Гибрид
 └─ WFP: kill switch, запрет DNS мимо туннеля, IPv6, восстановление
 ```
@@ -42,9 +42,10 @@ KVTService (SYSTEM, тонкая)
 |---|---|
 | XHTTP, Finalmask, VLESS Encryption | только Xray |
 | VLESS/REALITY/Vision, Trojan | Xray (по умолчанию) |
-| Hysteria2, Shadowsocks, TUIC, AnyTLS, Naive | sing-box |
+| Hysteria2, Shadowsocks, TUIC, AnyTLS, Naive, WireGuard | sing-box |
+| AmneziaWG | sing-box-awg (`sing-box-lx`, только для AWG) |
 
-Оба ядра поднимают собственный TUN — цепочек через локальный SOCKS нет.
+Все ядра поднимают собственный TUN — цепочек через локальный SOCKS нет.
 Выбор — `kvt_core::core_select::select_core`.
 
 ## RoutingPlan

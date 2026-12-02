@@ -24,7 +24,7 @@ body:
     attributes:
       label: Версия KVT / KVT version
       description: «Настройки → О программе» / “Settings → About”
-      placeholder: 0.9.8
+      placeholder: 1.0.0
     validations:
       required: true
   - type: dropdown
