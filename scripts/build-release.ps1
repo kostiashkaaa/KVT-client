@@ -75,6 +75,8 @@ try {
     if ($env:CI -or -not (Test-Path 'node_modules')) {
         Invoke-Checked 'зависимости интерфейса' { npm ci }
     }
+    # Шрифт темы «Блоки» вшит в kvt.exe; OFL требует поставлять с ним текст лицензии.
+    Copy-Item 'node_modules\@fontsource\press-start-2p\LICENSE' (Join-Path $licenses 'PressStart2P-OFL.txt')
     # Свой шаблон NSIS (windows\installer.nsi) — копия из конкретной версии Tauri CLI.
     $cli = (Get-Content 'node_modules\@tauri-apps\cli\package.json' -Raw | ConvertFrom-Json).version
     $template = Get-Content 'src-tauri\windows\installer.nsi' -TotalCount 6 -Encoding UTF8 | Out-String
