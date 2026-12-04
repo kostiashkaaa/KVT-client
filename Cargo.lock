@@ -2097,7 +2097,7 @@ dependencies = [
 
 [[package]]
 name = "kvt-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "kvt-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "percent-encoding",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "kvt-service"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "kvt-core",
