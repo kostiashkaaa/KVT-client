@@ -1,5 +1,5 @@
 //! Ошибки zapret в службе: комплект, списки, драйвер, обновление из релиза Flowseal,
-//! запуск winws. Текст — в `Display` (на языке окна); окну уходит строкой в
+//! запуск winws2. Текст — в `Display` (на языке окна); окну уходит строкой в
 //! `Response::Error` / `Failed` (handler.rs).
 
 use crate::dirs::DirError;
@@ -18,7 +18,7 @@ pub enum ZapretError {
     NoLists,
     #[error("{}", tr("нет ни одной стратегии", "no strategies"))]
     NoStrategies,
-    /// Перед запуском winws: файлы комплекта не прошли проверку.
+    /// Перед запуском winws2: файлы комплекта не прошли проверку.
     #[error("{}", trf!(
         "Файлы zapret повреждены ({}). Нажмите «Переустановить» во вкладке Zapret или запустите scripts\\fetch-zapret.ps1",
         "zapret files are damaged ({}). Press “Reinstall” on the Zapret tab or run scripts\\fetch-zapret.ps1",
@@ -118,8 +118,8 @@ mod tests {
 
     #[test]
     fn nested_errors_keep_the_cause() {
-        let e = ZapretError::Damaged(Box::new(ZapretError::FileModified("winws.exe".into())));
-        assert!(e.to_string().contains("winws.exe"), "{e}");
+        let e = ZapretError::Damaged(Box::new(ZapretError::FileModified("winws2.exe".into())));
+        assert!(e.to_string().contains("winws2.exe"), "{e}");
         let e = ZapretError::Rejected(Box::new(ZapretError::NoLists));
         assert!(
             e.to_string().contains(&ZapretError::NoLists.to_string()),

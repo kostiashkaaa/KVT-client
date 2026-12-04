@@ -8,12 +8,12 @@ use crate::compile::DnsPlan;
 use crate::core_select::CoreKind;
 use crate::model::Server;
 use crate::routing::RoutingPlan;
-use crate::zapret::{GameFilter, Strategy};
+use crate::zapret::{GameFilter, Strategy, YoutubeWs};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\kvt-service";
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 /// Сколько адресов можно пингнуть одной командой `Ping`.
 pub const MAX_PING_TARGETS: usize = 1024;
 /// Сколько адресов служба пингует за `PING_WINDOW`: на «Проверить» всех серверов
@@ -155,6 +155,9 @@ pub struct ZapretPlan {
     /// Разрешено включить TCP timestamps, если стратегия их требует (как делает Flowseal).
     #[serde(default)]
     pub tcp_timestamps: bool,
+    /// Режим YouTube WS (профиль `wssize` для загрузки видео).
+    #[serde(default)]
+    pub youtube_ws: YoutubeWs,
     /// Дополнительные домены для zapret (в гибриде к ним добавляются домены из RoutingPlan).
     #[serde(default)]
     pub domains: Vec<String>,

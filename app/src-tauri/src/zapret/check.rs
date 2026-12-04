@@ -19,11 +19,30 @@ pub(super) fn client(tls12: bool) -> reqwest::Result<reqwest::Client> {
 }
 
 /// Ответ пришёл (любой код HTTP) — значит, рукопожатие и запрос прошли DPI.
+///
+/// Быстрый сбой повторяется один раз, как это делает браузер: YouTube WS Flowseal
+/// (`wssize_first_retry`) намеренно сбрасывает первое соединение к новому адресу
+/// googlevideo, чтобы следующее шло уже с маленьким окном TCP. Тайм-аут не повторяется:
+/// то, что DPI глушит молча, со второго раза не откроется.
 pub(super) async fn reachable(client: &reqwest::Client, url: &str) -> Option<u64> {
     let start = Instant::now();
-    let result = client.get(url).send().await;
-    log_check(url, result.is_ok(), start, "");
+    let mut result = client.get(url).send().await;
+    let retried = should_retry(result.as_ref().err().map(reqwest::Error::is_timeout));
+    if retried {
+        result = client.get(url).send().await;
+    }
+    let detail = if retried && result.is_ok() {
+        kvt_core::i18n::tr("со второй попытки", "on the second try")
+    } else {
+        ""
+    };
+    log_check(url, result.is_ok(), start, detail);
     result.ok().map(|_| start.elapsed().as_millis() as u64)
+}
+
+/// Повторять ли запрос: `None` — он удался, `Some(true)` — кончилось время.
+fn should_retry(failed_by_timeout: Option<bool>) -> bool {
+    failed_by_timeout == Some(false)
 }
 
 pub(super) fn log_check(url: &str, ok: bool, start: Instant, detail: &str) {
@@ -208,4 +227,17 @@ pub async fn zapret_check(
 #[tauri::command]
 pub fn zapret_last(state: State<'_, AppState>) -> Option<CheckRecord> {
     state.zapret_last.lock().ok().and_then(|l| l.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_retry;
+
+    /// Сброс соединения — повтор (так переподключается YouTube WS); тайм-аут — нет.
+    #[test]
+    fn only_quick_failures_are_retried() {
+        assert!(should_retry(Some(false)));
+        assert!(!should_retry(Some(true)));
+        assert!(!should_retry(None));
+    }
 }

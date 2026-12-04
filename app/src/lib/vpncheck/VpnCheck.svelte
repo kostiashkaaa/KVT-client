@@ -32,7 +32,7 @@
     }
   }
 
-  /** Метка пути: «напрямую» при работающем zapret — это перехват winws, «через zapret». */
+  /** Метка пути: «напрямую» при работающем zapret — это перехват winws2, «через zapret». */
   function pathLabel(path: SitePath, r: SiteRunning): string {
     if (path === "tunnel") return t("через VPN", "via VPN");
     return r === "hybrid" || r === "zapret"

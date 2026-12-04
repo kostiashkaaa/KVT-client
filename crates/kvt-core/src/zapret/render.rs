@@ -1,9 +1,12 @@
-//! Аргументы winws для запуска: подстановка каталогов, игрового фильтра и списков в
-//! шаблон стратегии. Каталоги подставляет служба — свои.
+//! Аргументы winws2 для запуска: подстановка каталогов, игрового фильтра, YouTube WS и
+//! своих списков в шаблон стратегии. Каталоги подставляет служба — свои.
 
-use super::bat::{BIN, GAME_TCP, GAME_UDP, LISTS};
+use super::bat::{GAME_TCP, GAME_UDP, LISTS};
+use super::lua::LUA;
+use super::youtube_ws::{YoutubeWs, OPTIONS_MARKER, PROFILE_MARKER};
 use super::Strategy;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// Игровой фильтр Flowseal: обход для всех портов выше 1024 (по умолчанию выключен).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,34 +37,65 @@ impl GameFilter {
 }
 
 pub struct RenderContext<'a> {
-    /// Каталог `bin` с завершающим разделителем.
-    pub bin: &'a str,
+    /// Каталог скриптов Lua с завершающим разделителем.
+    pub lua: &'a str,
     /// Каталог списков с завершающим разделителем.
     pub lists: &'a str,
     pub game: GameFilter,
-    /// Индекс сетевого интерфейса. В гибриде winws работает только на физическом
+    pub youtube_ws: YoutubeWs,
+    /// Индекс сетевого интерфейса. В гибриде winws2 работает только на физическом
     /// интерфейсе и не трогает пакеты внутри TUN.
     pub interface: Option<u32>,
 }
 
-/// Готовые аргументы winws.
+/// Значение флага-ссылки на шаблон: `--template=i` → `i`.
+fn value_of<'a>(profile: &'a [String], flag: &'static str) -> impl Iterator<Item = &'a str> {
+    profile
+        .iter()
+        .filter_map(move |a| a.strip_prefix(flag).and_then(|v| v.strip_prefix('=')))
+}
+
+/// Профиль вместе со всем, что он получает из шаблонов через `--import` (списки
+/// шаблона winws2 дописывает к спискам профиля).
+fn effective<'a>(
+    profile: &'a [String],
+    templates: &'a HashMap<String, Vec<String>>,
+    depth: u8,
+) -> Vec<&'a String> {
+    let mut out: Vec<&String> = profile.iter().collect();
+    if depth < 8 {
+        for name in value_of(profile, "--import") {
+            if let Some(t) = templates.get(name) {
+                out.extend(effective(t, templates, depth + 1));
+            }
+        }
+    }
+    out
+}
+
+/// Готовые аргументы winws2.
 ///
-/// Наши исключения добавляются в профили, где их нет: `ipset-exclude-user.txt` (адреса
-/// VPN-серверов) — в каждый, `list-exclude-user.txt` (SNI серверов, «Никогда не
-/// трогать», прокси Telegram) — в профили, которые и так выбираются по имени хоста.
-/// У Flowseal они есть не везде: например, в ALT9 профиль `--hostlist=list-google.txt`
-/// с `hostfakesplit` идёт без исключений — и рукопожатие с VPN-сервером, SNI которого
-/// совпал с доменом из списка, попадало под стратегию.
+/// Наши исключения добавляются в профили, где их нет (с учётом шаблонов):
+/// `ipset-exclude-user.txt` (адреса VPN-серверов) — в каждый, `list-exclude-user.txt`
+/// (SNI серверов, «Никогда не трогать», прокси Telegram) — в профили, которые и так
+/// выбираются по имени хоста. У Flowseal они есть не везде: например, профили
+/// `Youtube` и `Discord Media` идут без шаблонов с исключениями — и рукопожатие с
+/// VPN-сервером, SNI которого совпал с доменом из списка, попадало бы под стратегию.
 pub fn render(strategy: &Strategy, ctx: &RenderContext<'_>) -> Vec<String> {
-    let mut out = Vec::with_capacity(strategy.args.len() + 16);
+    let mut out = Vec::with_capacity(strategy.args.len() + 32);
     if let Some(index) = ctx.interface {
         out.push(format!("--wf-iface={index}"));
     }
     let args: Vec<String> = strategy
         .args
         .iter()
+        .flat_map(|a| match a.as_str() {
+            OPTIONS_MARKER => ctx.youtube_ws.options(),
+            PROFILE_MARKER => ctx.youtube_ws.profile(),
+            _ => vec![a.clone()],
+        })
         .map(|a| {
-            a.replace(BIN, ctx.bin)
+            a.replace(LUA, ctx.lua)
                 .replace(LISTS, ctx.lists)
                 .replace(GAME_TCP, ctx.game.tcp())
                 .replace(GAME_UDP, ctx.game.udp())
@@ -69,39 +103,46 @@ pub fn render(strategy: &Strategy, ctx: &RenderContext<'_>) -> Vec<String> {
         .collect();
     let hostlist_exclude = format!("--hostlist-exclude={}list-exclude-user.txt", ctx.lists);
     let ipset_exclude = format!("--ipset-exclude={}ipset-exclude-user.txt", ctx.lists);
-    // Профиль — от первого фильтра до `--new`; `--wf-*` перед ним — общие параметры.
-    let mut profile: Vec<String> = Vec::new();
-    let close = |profile: &mut Vec<String>, out: &mut Vec<String>| {
-        if profile.iter().any(|a| a.starts_with("--filter-")) {
-            // По адресу — везде: имя хоста для этого не нужно.
-            if !profile.contains(&ipset_exclude) {
-                profile.push(ipset_exclude.clone());
-            }
+
+    // Профили — между `--new`; в первом ещё и общие параметры (`--wf-*`, `--lua-init`).
+    let profiles: Vec<Vec<String>> = args
+        .split(|a| a == "--new")
+        .map(<[String]>::to_vec)
+        .collect();
+    let mut templates: HashMap<String, Vec<String>> = HashMap::new();
+    for p in &profiles {
+        if let Some(name) = value_of(p, "--template").next() {
+            templates.insert(name.to_owned(), p.clone());
+        }
+    }
+    for (i, mut profile) in profiles.into_iter().enumerate() {
+        if i > 0 {
+            out.push("--new".to_owned());
+        }
+        // Шаблон сам не работает: исключения получат профили, которые его импортируют.
+        let template = value_of(&profile, "--template").next().is_some();
+        if !template && profile.iter().any(|a| a.starts_with("--filter-")) {
+            let all = effective(&profile, &templates, 0);
             // По имени — только туда, где профиль и так выбирается по имени хоста.
             // Непустой хостлист (даже исключающий) делает профиль недоступным для
             // трафика без имени хоста: голос Discord по UDP, игровой фильтр по IP
             // перестали бы обрабатываться.
-            let by_name = profile.iter().any(|a| {
+            let by_name = all.iter().any(|a| {
                 a.starts_with("--hostlist=")
                     || a.starts_with("--hostlist-domains=")
                     || a.starts_with("--hostlist-exclude")
             });
-            if by_name && !profile.contains(&hostlist_exclude) {
+            let has_ipset = all.contains(&&ipset_exclude);
+            let has_hostlist = all.contains(&&hostlist_exclude);
+            // По адресу — везде: имя хоста для этого не нужно.
+            if !has_ipset {
+                profile.push(ipset_exclude.clone());
+            }
+            if by_name && !has_hostlist {
                 profile.push(hostlist_exclude.clone());
             }
         }
-        out.append(profile);
-    };
-    for a in args {
-        if a == "--new" {
-            close(&mut profile, &mut out);
-            out.push(a);
-        } else if a.starts_with("--wf-") && profile.is_empty() {
-            out.push(a);
-        } else {
-            profile.push(a);
-        }
+        out.append(&mut profile);
     }
-    close(&mut profile, &mut out);
     out
 }

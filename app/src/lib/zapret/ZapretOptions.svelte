@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Параметры zapret: игровой фильтр, обход по IP-списку, TCP timestamps.
+  // Параметры zapret: YouTube WS, игровой фильтр, обход по IP-списку, TCP timestamps.
   import { t } from "../i18n";
-  import type { GameFilter, ZapretChoice } from "../api";
+  import type { GameFilter, YoutubeWs, ZapretChoice } from "../api";
 
   let {
     zapret = $bindable(),
@@ -13,6 +13,12 @@
     { id: "tcp", label: "TCP" },
     { id: "udp", label: "UDP" },
     { id: "all", label: t("TCP и UDP", "TCP and UDP") },
+  ];
+  const youtubeModes: { id: YoutubeWs; label: string }[] = [
+    { id: "disorder", label: t("Перестановка (по умолчанию)", "Reorder (default)") },
+    { id: "disorder2", label: t("Перестановка, больше частей", "Reorder, more pieces") },
+    { id: "fake", label: t("Фейк и перестановка", "Fake and reorder") },
+    { id: "off", label: t("Выключен", "Off") },
   ];
   /** Подпись про перезапуск: в «Гибриде» вместе с zapret переподключается VPN. */
   const restartNote = $derived(
@@ -26,6 +32,21 @@
 
 <section class="card block">
   <h2>{t("Параметры", "Options")}</h2>
+  <div class="row">
+    <div>
+      <span>YouTube WS</span>
+      <p class="caption">{t("Отдельный приём для загрузки видео YouTube: видео грузится надёжнее, но медленнее. Если видео и так идёт быстро — выключите.", "A separate technique for loading YouTube video: it loads more reliably but slower. If video already plays fast, turn it off.")}</p>
+    </div>
+    <select
+      aria-label="YouTube WS"
+      value={zapret.youtubeWs}
+      onchange={(e) => (zapret = { ...zapret, youtubeWs: e.currentTarget.value as YoutubeWs })}
+    >
+      {#each youtubeModes as m (m.id)}
+        <option value={m.id}>{m.label}</option>
+      {/each}
+    </select>
+  </div>
   <div class="row">
     <div>
       <span>{t("Игровой фильтр", "Game filter")}</span>

@@ -119,6 +119,8 @@ pub(super) fn set_choice(
         choice.autostart_offered = current.autostart_offered;
         choice.language = current.language;
         choice.services = current.services.clone();
+        // Линию Flowseal подбора окно не меняет: без неё подбор сбросился бы при запуске.
+        choice.zapret.engine = current.zapret.engine;
         if let Some(key) = choice
             .server
             .clone()

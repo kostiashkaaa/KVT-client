@@ -197,6 +197,36 @@ fn https_scanning_antivirus_is_info() {
     assert!(a.detail.contains("Kaspersky") && !a.detail.contains("Defender"));
 }
 
+/// Чужой winws2 (Flowseal 2.x вне KVT) — та же находка, что и winws.
+#[test]
+fn foreign_winws2_process() {
+    let facts = Facts {
+        processes: vec![
+            Process {
+                pid: 7,
+                name: "winws2".into(),
+                path: r"C:\zapret\bin\winws2.exe".into(),
+            },
+            Process {
+                pid: 8,
+                name: "winws2".into(),
+                path: r"C:\Program Files\KVT\zapret\bin\winws2.exe".into(),
+            },
+        ],
+        ..Default::default()
+    };
+    let f = analyze(&facts, &own());
+    let found = find(&f, "Работает другая сборка zapret");
+    assert_eq!(found.fix, Some(Fix::StopZapret));
+    // Свой winws2 из каталога KVT в находку не попадает.
+    assert_eq!(
+        found.detail.matches("winws2.exe").count(),
+        1,
+        "{}",
+        found.detail
+    );
+}
+
 #[test]
 fn foreign_zapret_service_and_autostart() {
     let facts = Facts {

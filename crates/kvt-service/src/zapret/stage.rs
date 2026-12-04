@@ -42,16 +42,31 @@ pub(super) fn copy_files(
     Ok(n)
 }
 
+/// Новый файл кода из релиза, если его хэш KVT знает, иначе прежний из `fallback`.
+/// Возвращает, взят ли новый.
+fn take_code(
+    new: &Path,
+    old: &Path,
+    to: &Path,
+    name: &str,
+    known: fn(&str, &str) -> bool,
+) -> Result<bool, ZapretError> {
+    let fresh = std::fs::read(new).is_ok_and(|b| known(name, &sha256_hex(&b)));
+    let source = if fresh { new } else { old };
+    std::fs::copy(source, to).map_err(|e| ZapretError::Io(format!("{name}: {e}")))?;
+    Ok(fresh)
+}
+
 /// Собирает комплект из распакованного релиза. Стратегии — только прошедшие белый
-/// список; исполняемые файлы — новые, если их хэш известен, иначе из `fallback_bin`.
-/// Возвращает, обновились ли исполняемые файлы.
+/// список; программы и скрипты Lua — новые, если их хэш известен, иначе из комплекта
+/// `fallback`. Возвращает, обновился ли весь код (программы и скрипты).
 pub(super) fn stage(
     release: &Path,
-    fallback_bin: &Path,
+    fallback: &Path,
     staging: &Path,
     version: &str,
 ) -> Result<bool, ZapretError> {
-    for sub in ["bin", "lists", "strategies"] {
+    for sub in ["bin", "lists", "lua", "strategies"] {
         std::fs::create_dir_all(staging.join(sub)).map_err(ZapretError::io)?;
     }
     // Стратегии лежат в корне релиза (так у Flowseal) или в strategies/ (так у KVT).
@@ -82,6 +97,7 @@ pub(super) fn stage(
         |n| n.ends_with(".txt") || n.ends_with(".backup"),
         MAX_LIST,
     )?;
+    // Фейки — данные: их читает blobs.lua из `bin`.
     copy_files(
         &release.join("bin"),
         &staging.join("bin"),
@@ -91,21 +107,26 @@ pub(super) fn stage(
 
     let mut all_new = true;
     for name in zapret::BINARIES {
-        let new = release.join("bin").join(name);
-        let known = std::fs::read(&new).is_ok_and(|b| zapret::binary_known(name, &sha256_hex(&b)));
-        let source = if known {
-            new
-        } else {
-            all_new = false;
-            fallback_bin.join(name)
-        };
-        std::fs::copy(&source, staging.join("bin").join(name))
-            .map_err(|e| ZapretError::Io(format!("{name}: {e}")))?;
+        let (new, old) = (release.join("bin"), fallback.join("bin"));
+        all_new &= take_code(
+            &new.join(name),
+            &old.join(name),
+            &staging.join("bin").join(name),
+            name,
+            zapret::binary_known,
+        )?;
     }
-    for license in [
-        release.join("LICENSE.txt"),
-        fallback_bin.join("..").join("LICENSE.txt"),
-    ] {
+    for name in zapret::lua_scripts() {
+        let (new, old) = (release.join("lua"), fallback.join("lua"));
+        all_new &= take_code(
+            &new.join(name),
+            &old.join(name),
+            &staging.join("lua").join(name),
+            name,
+            zapret::lua_known,
+        )?;
+    }
+    for license in [release.join("LICENSE.txt"), fallback.join("LICENSE.txt")] {
         if std::fs::copy(&license, staging.join("LICENSE.txt")).is_ok() {
             break;
         }

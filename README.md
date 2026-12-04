@@ -147,7 +147,7 @@ SmartScreen и антивирус продолжат работать. Учти�
 </details>
 
 <details>
-<summary><b>Антивирус ругается на WinDivert или winws</b></summary>
+<summary><b>Антивирус ругается на WinDivert или winws2</b></summary>
 
 Это компоненты zapret: драйвер WinDivert перехватывает пакеты, чтобы обойти замедление
 YouTube и Discord. Так работает любой обход DPI, и часть антивирусов помечает его как

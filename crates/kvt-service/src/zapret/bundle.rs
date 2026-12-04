@@ -1,5 +1,5 @@
 //! Комплект zapret: какой используется (поставленный или обновлённый), версия, стратегии,
-//! проверка файлов и хэшей программ.
+//! проверка файлов и хэшей программ и скриптов Lua.
 
 use crate::dirs::Paths;
 
@@ -49,20 +49,33 @@ pub(super) fn scan_strategies(bundle: &Path) -> (Vec<Strategy>, Vec<String>) {
     (ok, rejected)
 }
 
-pub(super) fn verify_binaries(bin: &Path) -> Result<(), ZapretError> {
-    for name in zapret::BINARIES {
-        let bytes = std::fs::read(bin.join(name))
-            .map_err(|_| ZapretError::FileMissing(name.to_string()))?;
-        if !zapret::binary_known(name, &sha256_hex(&bytes)) {
+/// Код комплекта, который работает от SYSTEM: программы в `bin` и скрипты в `lua`.
+/// Каждый файл — только с хэшем, который KVT знает.
+pub(super) fn verify_code(bundle: &Path) -> Result<(), ZapretError> {
+    let bin = bundle.join("bin");
+    let lua = bundle.join("lua");
+    let files = zapret::BINARIES
+        .iter()
+        .map(|n| {
+            (
+                bin.join(n),
+                *n,
+                zapret::binary_known as fn(&str, &str) -> bool,
+            )
+        })
+        .chain(zapret::lua_scripts().map(|n| (lua.join(n), n, zapret::lua_known as _)));
+    for (path, name, known) in files {
+        let bytes = std::fs::read(&path).map_err(|_| ZapretError::FileMissing(name.to_string()))?;
+        if !known(name, &sha256_hex(&bytes)) {
             return Err(ZapretError::FileModified(name.to_string()));
         }
     }
     Ok(())
 }
 
-/// Комплект цел: программы проверены, списки на месте, есть хоть одна стратегия.
+/// Комплект цел: программы и скрипты проверены, списки на месте, есть хоть одна стратегия.
 pub(super) fn check_bundle(bundle: &Path) -> Result<(Vec<Strategy>, Vec<String>), ZapretError> {
-    verify_binaries(&bundle.join("bin"))?;
+    verify_code(bundle)?;
     if !bundle.join("lists").join("list-general.txt").exists() {
         return Err(ZapretError::NoLists);
     }

@@ -121,14 +121,15 @@ fn main() {
             }
             // Язык системы — пока не прочитан выбор: им написаны сообщения о файле настроек.
             kvt_core::i18n::set(lang::system());
-            let loaded = load_choice(app.handle());
+            let mut loaded = load_choice(app.handle());
             let state = app.state::<AppState>();
             lang::apply(loaded.choice.language);
+            let engine_notice = zapret::migrate_choice(app.handle(), &mut loaded.choice);
             if let Ok(mut c) = state.choice.lock() {
                 *c = loaded.choice;
             }
-            if let (Some(notice), Ok(mut n)) = (loaded.notice, state.notices.lock()) {
-                n.push(notice);
+            if let Ok(mut n) = state.notices.lock() {
+                n.extend(loaded.notice.into_iter().chain(engine_notice));
             }
             let store = subs::load(app.handle())?;
             if let Ok(mut s) = state.store.lock() {

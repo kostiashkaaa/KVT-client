@@ -1,13 +1,20 @@
-//! Разбор `.bat` Flowseal: из файла берутся только аргументы `winws.exe`, каждый флаг
-//! сверяется с белым списком, пути — только через подстановки `%BIN%` и `%LISTS%`.
+//! Разбор `.bat` Flowseal: из файла берутся только аргументы `winws2.exe`, каждый флаг
+//! сверяется с белым списком, пути — только через подстановки `%LISTS%` и `%LUA%`.
 
+use super::lua::{self, LUA};
+use super::youtube_ws::{OPTIONS_MARKER, PROFILE_MARKER};
 use super::{title, valid_id, Strategy, ZapretError};
 
-/// Флаги winws, которые встречаются в стратегиях Flowseal. Остальные отвергаются.
+/// Флаги winws2, которые встречаются в стратегиях Flowseal 2.x и YouTube WS. Остальные
+/// (`--debug`, `--wf-raw`, `--wf-save`, `--hostlist-auto`, `--user`…) отвергаются.
 const ALLOWED_FLAGS: &[&str] = &[
     "--new",
-    "--wf-tcp",
-    "--wf-udp",
+    "--name",
+    "--template",
+    "--import",
+    "--wf-tcp-out",
+    "--wf-udp-out",
+    "--wf-tcp-empty",
     "--filter-tcp",
     "--filter-udp",
     "--filter-l3",
@@ -18,62 +25,46 @@ const ALLOWED_FLAGS: &[&str] = &[
     "--hostlist-exclude-domains",
     "--ipset",
     "--ipset-exclude",
-    "--ip-id",
-    "--dpi-desync",
-    "--dpi-desync-repeats",
-    "--dpi-desync-fooling",
-    "--dpi-desync-cutoff",
-    "--dpi-desync-any-protocol",
-    "--dpi-desync-badseq-increment",
-    "--dpi-desync-split-pos",
-    "--dpi-desync-split-seqovl",
-    "--dpi-desync-split-seqovl-pattern",
-    "--dpi-desync-fakedsplit-pattern",
-    "--dpi-desync-hostfakesplit-mod",
-    "--dpi-desync-fake-tls",
-    "--dpi-desync-fake-tls-mod",
-    "--dpi-desync-fake-http",
-    "--dpi-desync-fake-quic",
-    "--dpi-desync-fake-discord",
-    "--dpi-desync-fake-stun",
-    "--dpi-desync-fake-unknown",
-    "--dpi-desync-fake-unknown-udp",
+    "--ipcache-hostname",
+    "--ipcache-lifetime",
+    "--payload",
+    "--in-range",
+    "--out-range",
+    "--blob",
+    "--lua-init",
+    "--lua-desync",
 ];
 
-/// Флаги, значение которых может быть файлом из `bin` или `lists`.
+/// Флаги, значение которых — файл списка из `lists`.
 const FILE_FLAGS: &[&str] = &[
     "--hostlist",
     "--hostlist-exclude",
     "--ipset",
     "--ipset-exclude",
-    "--dpi-desync-split-seqovl-pattern",
-    "--dpi-desync-fakedsplit-pattern",
-    "--dpi-desync-fake-tls",
-    "--dpi-desync-fake-http",
-    "--dpi-desync-fake-quic",
-    "--dpi-desync-fake-discord",
-    "--dpi-desync-fake-stun",
-    "--dpi-desync-fake-unknown",
-    "--dpi-desync-fake-unknown-udp",
 ];
 
-pub(super) const BIN: &str = "%BIN%";
 pub(super) const LISTS: &str = "%LISTS%";
 pub(super) const GAME_TCP: &str = "%GameFilterTCP%";
 pub(super) const GAME_UDP: &str = "%GameFilterUDP%";
 
-/// Склеивает строки с `^` в конце и берёт всё после `winws.exe"`.
+/// Начало команды в `.bat`: всё после него — аргументы.
+const COMMAND: &str = "winws2.exe\"";
+
+/// Склеивает строки с `^` в конце и берёт всё после `winws2.exe"`. Пустая строка после
+/// `^` команду не обрывает — так её читает и cmd, а Flowseal 2.x разделяет ими профили.
 fn command_tail(text: &str) -> Option<String> {
     let mut joined = String::new();
     let mut collecting = false;
     for line in text.lines() {
         let line = line.trim_end();
         if !collecting {
-            let Some(pos) = line.find("winws.exe\"") else {
+            let Some(pos) = line.find(COMMAND) else {
                 continue;
             };
             collecting = true;
-            joined.push_str(&line[pos + "winws.exe\"".len()..]);
+            joined.push_str(&line[pos + COMMAND.len()..]);
+        } else if line.is_empty() {
+            continue;
         } else {
             joined.push(' ');
             joined.push_str(line);
@@ -125,18 +116,29 @@ fn safe_file_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-/// Значение без путей и спецсимволов cmd: порты, числа, режимы, `sni=ya.ru`, `!`.
+/// Значение без путей и спецсимволов: порты, числа, режимы, домены, диапазоны (`-n3`).
 fn safe_plain(value: &str) -> bool {
     value
         .replace(GAME_TCP, "")
         .replace(GAME_UDP, "")
         .chars()
-        .all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '.' | ',' | ':' | '=' | '+' | '_' | '-' | '!')
-        })
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ',' | ':' | '=' | '+' | '_' | '-'))
 }
 
-fn check_arg(arg: &str) -> Result<(), ZapretError> {
+/// Имя профиля (`--name="Domain Quic"`): буквы, цифры, пробел — только для журнала winws2.
+fn safe_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-'))
+}
+
+pub(super) fn check_arg(arg: &str) -> Result<(), ZapretError> {
+    // Маркеры YouTube WS раскрывает `render` из своих констант.
+    if arg == OPTIONS_MARKER || arg == PROFILE_MARKER {
+        return Ok(());
+    }
     let (flag, value) = match arg.split_once('=') {
         Some((f, v)) => (f, Some(v)),
         None => (arg, None),
@@ -147,21 +149,20 @@ fn check_arg(arg: &str) -> Result<(), ZapretError> {
     let Some(value) = value else {
         return Ok(());
     };
-    let bad = || ZapretError::Value(flag.to_owned(), value.to_owned());
-    if let Some(name) = value
-        .strip_prefix(BIN)
-        .or_else(|| value.strip_prefix(LISTS))
-    {
-        return if FILE_FLAGS.contains(&flag) && safe_file_name(name) {
-            Ok(())
-        } else {
-            Err(bad())
-        };
-    }
-    if safe_plain(value) {
+    let ok = match flag {
+        "--lua-desync" => lua::desync_ok(value),
+        "--lua-init" => lua::init_ok(value),
+        "--blob" => lua::blob_ok(value),
+        "--name" => safe_name(value),
+        _ => match value.strip_prefix(LISTS) {
+            Some(name) => FILE_FLAGS.contains(&flag) && safe_file_name(name),
+            None => !value.contains(LUA) && safe_plain(value),
+        },
+    };
+    if ok {
         Ok(())
     } else {
-        Err(bad())
+        Err(ZapretError::Value(flag.to_owned(), value.to_owned()))
     }
 }
 
@@ -179,8 +180,8 @@ pub fn parse_bat(id: &str, text: &str) -> Result<Strategy, ZapretError> {
         check_arg(arg)?;
     }
     let needs_timestamps = args.iter().any(|a| {
-        a.strip_prefix("--dpi-desync-fooling=")
-            .is_some_and(|v| v.split(',').any(|f| f == "ts"))
+        a.strip_prefix("--lua-desync=")
+            .is_some_and(lua::uses_timestamps)
     });
     Ok(Strategy {
         id: id.to_owned(),

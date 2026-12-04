@@ -1,9 +1,9 @@
-//! Запуск winws: списки и подстановки, TCP timestamps, адреса VPN-серверов и сам процесс
+//! Запуск winws2: списки и подстановки, TCP timestamps, адреса VPN-серверов и сам процесс
 //! (`Winws`).
 
 use crate::dirs::{secure_dir, Paths};
 
-use super::bundle::{active_bundle, scan_strategies, verify_binaries};
+use super::bundle::{active_bundle, scan_strategies, verify_code};
 use super::stage::copy_files;
 use super::ZapretError;
 use super::{CREATE_NO_WINDOW, MAX_LIST};
@@ -84,7 +84,7 @@ fn enable_tcp_timestamps() {
         .status();
 }
 
-/// Адреса VPN-серверов, которые winws не трогает (в гибриде).
+/// Адреса VPN-серверов, которые winws2 не трогает (в гибриде).
 #[derive(Debug, Default)]
 pub struct ServerAddresses {
     pub domains: Vec<String>,
@@ -120,7 +120,7 @@ pub(super) fn with_separator(dir: &Path) -> String {
     s
 }
 
-/// Запускает winws. `servers` — адреса VPN-серверов (в гибриде, см.
+/// Запускает winws2. `servers` — адреса VPN-серверов (в гибриде, см.
 /// [`server_addresses`]), `interface` — физический интерфейс, если рядом работает TUN.
 pub async fn start(
     paths: &Paths,
@@ -140,7 +140,7 @@ pub async fn start(
         .find(|s| s.id == plan.strategy)
         .ok_or_else(|| ZapretError::StrategyMissing(plan.strategy.clone()))?;
     let bin = bundle.join("bin");
-    verify_binaries(&bin).map_err(|e| ZapretError::Damaged(Box::new(e)))?;
+    verify_code(&bundle).map_err(|e| ZapretError::Damaged(Box::new(e)))?;
 
     let lists = zapret::user_lists(
         domains,
@@ -156,16 +156,18 @@ pub async fn start(
     let args = zapret::render(
         &strategy,
         &RenderContext {
-            bin: &with_separator(&bin),
+            lua: &with_separator(&bundle.join("lua")),
             lists: &with_separator(&paths.zapret_lists),
             game: plan.game_filter,
+            youtube_ws: plan.youtube_ws,
             interface,
         },
     );
-    let mut cmd = Command::new(bin.join("winws.exe"));
+    // Рабочий каталог — `bin`: оттуда blobs.lua читает фейки.
+    let mut cmd = Command::new(bin.join("winws2.exe"));
     cmd.args(&args).current_dir(&bin);
     let (child, job) = spawn_supervised(cmd, log, "zapret", None, || false).await?;
-    tracing::info!(strategy = %strategy.id, ?interface, "zapret запущен");
+    tracing::info!(strategy = %strategy.id, ?interface, youtube_ws = ?plan.youtube_ws, "zapret запущен");
     Ok(Winws {
         child,
         _job: job,

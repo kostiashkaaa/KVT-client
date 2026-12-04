@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const DRIVER_SERVICE: &str = "WinDivert";
-/// Службы других обходов блокировок: с ними два winws портят друг другу пакеты.
+/// Службы других обходов блокировок: с ними два winws2 портят друг другу пакеты.
 const CONFLICTING_SERVICES: &[&str] = &[
     "zapret",
     "GoodbyeDPI",
@@ -18,7 +18,7 @@ const CONFLICTING_SERVICES: &[&str] = &[
     "winws1",
     "winws2",
 ];
-const CONFLICTING_PROCESSES: &[&str] = &["winws.exe", "goodbyedpi.exe"];
+const CONFLICTING_PROCESSES: &[&str] = &["winws.exe", "winws2.exe", "goodbyedpi.exe"];
 
 pub(super) fn driver_state() -> DriverState {
     use windows_service::service::{ServiceAccess, ServiceState};
@@ -33,7 +33,7 @@ pub(super) fn driver_state() -> DriverState {
     }
 }
 
-/// Драйвер WinDivert ставит сам winws при первом запуске; удалённый — поставится заново.
+/// Драйвер WinDivert ставит сам winws2 при первом запуске; удалённый — поставится заново.
 pub(super) fn remove_driver() -> Result<(), ZapretError> {
     use windows_service::service::ServiceAccess;
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
@@ -49,7 +49,7 @@ pub(super) fn remove_driver() -> Result<(), ZapretError> {
     service.delete().map_err(ZapretError::io)
 }
 
-/// При удалении KVT: драйвер убирается, если им сейчас не пользуется чужой winws.
+/// При удалении KVT: драйвер убирается, если им сейчас не пользуется чужой winws(2).
 pub fn remove_driver_if_unused(paths: &Paths) -> Result<(), ZapretError> {
     if conflicts(paths, None).iter().any(|(c, _)| !c.service) {
         return Err(ZapretError::DriverInUse);
@@ -89,7 +89,7 @@ fn pids(image: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Чужие обходы: службы и процессы winws/GoodbyeDPI не из комплектов KVT.
+/// Чужие обходы: службы и процессы winws, winws2, GoodbyeDPI не из комплектов KVT.
 pub fn conflicts(paths: &Paths, own_pid: Option<u32>) -> Vec<(Conflict, Option<u32>)> {
     let mut out: Vec<(Conflict, Option<u32>)> = CONFLICTING_SERVICES
         .iter()
@@ -127,18 +127,18 @@ pub fn conflicts(paths: &Paths, own_pid: Option<u32>) -> Vec<(Conflict, Option<u
     out
 }
 
-/// winws из комплекта KVT (основного или обновлённого).
+/// winws2 из комплекта KVT (основного или обновлённого).
 fn is_ours(paths: &Paths, image: &Path) -> bool {
     [
-        paths.zapret.join("bin").join("winws.exe"),
-        paths.zapret_update.join("bin").join("winws.exe"),
+        paths.zapret.join("bin").join("winws2.exe"),
+        paths.zapret_update.join("bin").join("winws2.exe"),
     ]
     .iter()
     .any(|o| same_file(image, o))
 }
 
 /// Процесс, который можно завершить как конфликт: имя из `CONFLICTING_PROCESSES`,
-/// и это не winws KVT.
+/// и это не winws2 KVT.
 fn is_foreign_bypass(paths: &Paths, image: &Path) -> bool {
     let name = image
         .file_name()

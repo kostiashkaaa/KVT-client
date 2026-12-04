@@ -17,7 +17,7 @@ pub(super) fn zapret(facts: &Facts, own: &OwnDirs, out: &mut Vec<Finding>) {
         .iter()
         .filter(|p| {
             let n = p.name.to_lowercase();
-            (n == "winws" || n == "goodbyedpi") && !is_own(&p.path, own)
+            matches!(n.as_str(), "winws" | "winws2" | "goodbyedpi") && !is_own(&p.path, own)
         })
         .collect();
     let autostart: Vec<&Autostart> = facts

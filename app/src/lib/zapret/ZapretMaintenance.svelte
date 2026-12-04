@@ -110,8 +110,8 @@
         <dt>{t("Новая линия", "Next line")}</dt>
         <dd class="caption">
           {t(
-            `Flowseal ${latest.newerLine} — на zapret2 (winws2). KVT пока работает на winws 1.x, переход придёт с обновлением KVT.`,
-            `Flowseal ${latest.newerLine} runs on zapret2 (winws2). KVT still uses winws 1.x; the switch will come with a KVT update.`,
+            `Вышел Flowseal ${latest.newerLine}. KVT пока остаётся на линии 2.x — переход придёт с обновлением KVT.`,
+            `Flowseal ${latest.newerLine} is out. KVT stays on the 2.x line for now; the switch will come with a KVT update.`,
           )}
         </dd>
       {/if}
@@ -121,7 +121,7 @@
       <dd>{driverText[info.driver]}</dd>
       {#if info.rejected.length > 0}
         <dt>{t("Пропущены", "Skipped")}</dt>
-        <dd class="caption">{t(`${info.rejected.join(", ")} — неизвестные флаги winws`, `${info.rejected.join(", ")} — unknown winws flags`)}</dd>
+        <dd class="caption">{t(`${info.rejected.join(", ")} — неизвестные флаги winws2`, `${info.rejected.join(", ")} — unknown winws2 flags`)}</dd>
       {/if}
     </dl>
   {:else}
@@ -159,7 +159,7 @@
     </button>
   </div>
   <p class="caption">
-    {t("Обновляются стратегии и списки Flowseal, с проверкой SHA-256 и белым списком флагов. winws и WinDivert работают с правами системы — их новые версии приходят только с обновлением KVT.", "Flowseal strategies and lists are updated, with SHA-256 checks and a flag allowlist. winws and WinDivert run with system rights — their new versions only come with KVT updates.")}
+    {t("Обновляются стратегии и списки Flowseal, с проверкой SHA-256 и белым списком флагов. winws2, WinDivert и скрипты Lua работают с правами системы — их новые версии приходят только с обновлением KVT.", "Flowseal strategies and lists are updated, with SHA-256 checks and a flag allowlist. winws2, WinDivert and Lua scripts run with system rights — their new versions only come with KVT updates.")}
   </p>
 
   {#if confirmRepair}
@@ -187,7 +187,7 @@
   {/if}
 
   <p class="caption">
-    {t("zapret работает через драйвер WinDivert. Антивирус Касперского помечает его как RiskTool — добавьте папку KVT в исключения. Античиты некоторых игр тоже реагируют на WinDivert: на время игры выберите режим «VPN». Стратегии и winws — проекты Flowseal/zapret-discord-youtube и bol-van/zapret (MIT).", "zapret works through the WinDivert driver. Kaspersky antivirus flags it as RiskTool — add the KVT folder to exclusions. Some games' anti-cheats also react to WinDivert: switch to VPN mode while playing. Strategies and winws come from the Flowseal/zapret-discord-youtube and bol-van/zapret projects (MIT).")}
+    {t("zapret работает через драйвер WinDivert. Антивирус Касперского помечает его как RiskTool — добавьте папку KVT в исключения. Античиты некоторых игр тоже реагируют на WinDivert: на время игры выберите режим «VPN». Стратегии и winws2 — проекты Flowseal/zapret-discord-youtube и bol-van/zapret2 (MIT).", "zapret works through the WinDivert driver. Kaspersky antivirus flags it as RiskTool — add the KVT folder to exclusions. Some games' anti-cheats also react to WinDivert: switch to VPN mode while playing. Strategies and winws2 come from the Flowseal/zapret-discord-youtube and bol-van/zapret2 projects (MIT).")}
   </p>
 
   <ZapretTgInfo />

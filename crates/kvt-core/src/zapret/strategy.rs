@@ -18,10 +18,12 @@ pub const PREFERRED_ORDER: &[&str] = &[
     "general (ALT11)",
     "general (ALT12)",
     "general (ALT13)",
+    "general (ALT14)",
     "general (FAKE TLS AUTO)",
     "general (FAKE TLS AUTO ALT)",
     "general (FAKE TLS AUTO ALT2)",
     "general (FAKE TLS AUTO ALT3)",
+    "general (FAKE TLS AUTO ALT4)",
     "general (SIMPLE FAKE)",
     "general (SIMPLE FAKE ALT)",
     "general (SIMPLE FAKE ALT2)",
@@ -34,8 +36,8 @@ pub enum ZapretError {
     #[error(
         "{}",
         crate::i18n::tr(
-            "в файле стратегии нет запуска winws.exe",
-            "the strategy file doesn't run winws.exe"
+            "в файле стратегии нет запуска winws2.exe",
+            "the strategy file doesn't run winws2.exe"
         )
     )]
     NoWinws,
@@ -62,9 +64,9 @@ pub struct Strategy {
     pub title: String,
     /// Flowseal не рекомендует (пометка `NOT RECOMMENDED` в файле).
     pub recommended: bool,
-    /// Использует `fooling=ts` — нужны включённые TCP timestamps.
+    /// Подделывает TCP timestamp (`tcp_ts`) — нужны включённые TCP timestamps.
     pub needs_timestamps: bool,
-    /// Аргументы с подстановками `%BIN%`, `%LISTS%`, `%GameFilter…%`.
+    /// Аргументы с подстановками `%LUA%`, `%LISTS%`, `%GameFilter…%` и маркерами YouTube WS.
     #[serde(skip)]
     pub args: Vec<String>,
 }

@@ -2,7 +2,7 @@
 //! обслуживание комплекта.
 //!
 //! Стратегии, конфликты и комплект знает служба (он лежит рядом с ней). Проверка
-//! идёт отсюда: служба запускает winws, а приложение проверяет цели Flowseal
+//! идёт отсюда: служба запускает winws2, а приложение проверяет цели Flowseal
 //! (Discord, YouTube) обычными запросами — TLS 1.2 и TLS 1.3, как
 //! `test zapret.ps1`, плюс загрузку больше 32 КБ, чтобы поймать заморозку после
 //! первых 16–20 КБ. Цели — публичные сервисы, а не VPN-серверы, поэтому
@@ -15,7 +15,7 @@ use kvt_core::ipc::{
     Conflict, MaintenanceReport, Request, Response, ServiceStatus, ZapretInfo, ZapretPlan,
 };
 use kvt_core::trf;
-use kvt_core::zapret::{GameFilter, Release, Strategy};
+use kvt_core::zapret::{GameFilter, Release, Strategy, YoutubeWs};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::os::windows::process::CommandExt as _;
@@ -92,8 +92,10 @@ pub struct ZapretChoice {
     /// Выбранная вручную стратегия; `None` — основная.
     pub strategy: Option<String>,
     pub game_filter: GameFilter,
-    /// Разрешить включать TCP timestamps для стратегий с `fooling=ts`.
+    /// Разрешить включать TCP timestamps для стратегий, которые их подделывают (`tcp_ts`).
     pub tcp_timestamps: bool,
+    /// Режим YouTube WS: отдельный профиль для загрузки видео (по умолчанию как у Flowseal).
+    pub youtube_ws: YoutubeWs,
     /// Итог автоподбора для каждой сети (ключ сети → стратегия).
     pub by_network: HashMap<String, String>,
     /// Обход по IP-списку Flowseal, а не только по доменам.
@@ -106,6 +108,10 @@ pub struct ZapretChoice {
     pub telegram: bool,
     /// Путь прокси в «Гибриде»: сначала через VPN или всегда мимо него.
     pub telegram_route: kvt_core::tgproxy::Route,
+    /// Линия Flowseal, под которую подобраны `by_network`. В файлах до перехода на 2.x
+    /// поля нет (0): подбор был для winws (Flowseal 1.x) и сбрасывается ([`Self::migrate_engine`]).
+    #[serde(default)]
+    pub engine: u64,
 }
 
 impl Default for ZapretChoice {
@@ -114,17 +120,32 @@ impl Default for ZapretChoice {
             strategy: None,
             game_filter: GameFilter::Off,
             tcp_timestamps: true,
+            youtube_ws: YoutubeWs::default(),
             by_network: HashMap::new(),
             ipset: false,
             auto_check: true,
             auto_pick: true,
             telegram: true,
             telegram_route: kvt_core::tgproxy::Route::default(),
+            engine: kvt_core::zapret::ENGINE_MAJOR,
         }
     }
 }
 
 impl ZapretChoice {
+    /// Подбор стратегий для сетей сделан под прежнюю линию Flowseal: у стратегий 2.x те же
+    /// имена, но другие приёмы, так что прежний итог ничего не говорит. Сбрасывается;
+    /// `true` — было что сбрасывать (пользователю стоит сказать).
+    pub fn migrate_engine(&mut self) -> bool {
+        if self.engine >= kvt_core::zapret::ENGINE_MAJOR {
+            return false;
+        }
+        self.engine = kvt_core::zapret::ENGINE_MAJOR;
+        let had = !self.by_network.is_empty();
+        self.by_network.clear();
+        had
+    }
+
     /// Стратегия для сети: подобранная для неё, иначе выбранная, иначе основная.
     pub fn strategy_for(&self, network: Option<&str>) -> String {
         network
@@ -141,8 +162,9 @@ impl ZapretChoice {
             strategy: self.strategy_for(network),
             game_filter: self.game_filter,
             tcp_timestamps: self.tcp_timestamps,
+            youtube_ws: self.youtube_ws,
             domains: Vec::new(),
-            // winws не трогает соединения прокси Telegram: подделка пакетов их рвёт.
+            // winws2 не трогает соединения прокси Telegram: подделка пакетов их рвёт.
             exclude_domains: if self.telegram {
                 crate::tgproxy::zapret_exclusions()
             } else {
@@ -151,6 +173,27 @@ impl ZapretChoice {
             ipset: self.ipset,
         }
     }
+}
+
+/// При запуске: подбор стратегий под прежнюю линию Flowseal сбрасывается и сразу
+/// сохраняется (иначе сбрасывался бы при каждом запуске). Текст — для уведомления в окне.
+pub fn migrate_choice(app: &AppHandle, choice: &mut crate::Choice) -> Option<String> {
+    let before = choice.zapret.engine;
+    let reset = choice.zapret.migrate_engine();
+    if choice.zapret.engine == before {
+        return None;
+    }
+    if let Err(e) = crate::save_choice(app, choice) {
+        tracing::warn!(error = %e, "перенос настроек zapret не сохранился");
+    }
+    reset.then(|| {
+        tracing::info!("подбор стратегий zapret сброшен: переход на Flowseal 2.x");
+        tr(
+            "zapret перешёл на Flowseal 2.0 (zapret2): стратегии, подобранные для сетей, сброшены — автопроверка подберёт их заново.",
+            "zapret moved to Flowseal 2.0 (zapret2): strategies picked for networks were reset — the auto-check will pick them again.",
+        )
+        .to_owned()
+    })
 }
 
 pub fn network_key(state: &AppState) -> Option<String> {
@@ -222,7 +265,7 @@ pub async fn zapret_info() -> Result<ZapretInfo, String> {
     Ok(info().await?)
 }
 
-/// Последний стабильный релиз Flowseal нашей линии 1.x и, если есть, версия следующей
+/// Последний стабильный релиз Flowseal нашей линии 2.x и, если есть, версия следующей
 /// (один запрос к API GitHub, ответ живёт 6 часов).
 #[tauri::command]
 pub async fn zapret_latest(force: bool, state: State<'_, AppState>) -> Result<Release, String> {
@@ -355,6 +398,31 @@ mod tests {
         assert!(c.tcp_timestamps && c.auto_check && c.auto_pick);
     }
 
+    /// Подбор под Flowseal 1.x сбрасывается один раз; ручной выбор остаётся.
+    #[test]
+    fn picks_for_the_old_engine_are_reset_once() {
+        let mut c: ZapretChoice = serde_json::from_str(
+            r#"{"strategy":"general (ALT4)","byNetwork":{"home":"general (ALT2)"}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.engine, 0);
+        assert_eq!(c.youtube_ws, YoutubeWs::Disorder);
+        assert!(c.migrate_engine());
+        assert!(c.by_network.is_empty());
+        assert_eq!(c.strategy.as_deref(), Some("general (ALT4)"));
+        c.by_network.insert("home".into(), "general (ALT9)".into());
+        assert!(!c.migrate_engine());
+        assert_eq!(c.by_network.len(), 1);
+        // Новый выбор уже под текущую линию; файл без подбора — сбрасывать нечего.
+        assert!(!ZapretChoice::default().migrate_engine());
+        let mut empty: ZapretChoice = serde_json::from_str("{}").unwrap();
+        assert!(!empty.migrate_engine());
+        assert_eq!(empty.engine, kvt_core::zapret::ENGINE_MAJOR);
+        // Режим YouTube WS доходит до службы.
+        c.youtube_ws = YoutubeWs::Off;
+        assert_eq!(c.plan(None).youtube_ws, YoutubeWs::Off);
+    }
+
     /// Свои домены из прежних версий в settings.json не ломают выбор и в zapret
     /// не попадают: остаются только списки Flowseal.
     #[test]
@@ -369,7 +437,7 @@ mod tests {
         assert!(p.exclude_domains.is_empty());
     }
 
-    /// С прокси Telegram winws не трогает его соединения.
+    /// С прокси Telegram winws2 не трогает его соединения.
     #[test]
     fn telegram_proxy_is_excluded_from_zapret() {
         let c = ZapretChoice::default();
@@ -406,12 +474,12 @@ mod tests {
 
     fn info(ok: bool) -> ZapretInfo {
         ZapretInfo {
-            version: "1.10.4".into(),
-            bundled_version: "1.10.4".into(),
+            version: "2.0.0".into(),
+            bundled_version: "2.0.0".into(),
             updated: false,
             ok,
-            problem: (!ok).then(|| "файл winws.exe изменён".into()),
-            strategies: if ok { 22 } else { 0 },
+            problem: (!ok).then(|| "файл winws2.exe изменён".into()),
+            strategies: if ok { 24 } else { 0 },
             rejected: vec![],
             driver: DriverState::Running,
         }
@@ -531,6 +599,8 @@ mod tests {
         let r = kvt_core::zapret::parse_releases(&body).unwrap();
         println!("{r:?}");
         assert!(kvt_core::zapret::valid_version(&r.version));
-        assert!(r.version.starts_with("1."));
+        assert!(r
+            .version
+            .starts_with(&format!("{}.", kvt_core::zapret::ENGINE_MAJOR)));
     }
 }

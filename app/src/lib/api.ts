@@ -114,6 +114,7 @@ export {
 } from "./api/network";
 export {
   type GameFilter,
+  type YoutubeWs,
   type ZapretStrategy,
   type ZapretChoice,
   type TelegramRoute,

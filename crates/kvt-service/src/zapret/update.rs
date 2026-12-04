@@ -35,16 +35,12 @@ async fn download_bundle(
     url: &str,
     sha256: &str,
     version: &str,
-    fallback_bin: &Path,
+    fallback: &Path,
 ) -> Result<bool, ZapretError> {
     let http = NetClient::new(kvt_core::netlog::Purpose::Update).map_err(ZapretError::io)?;
     let bytes = fetch_archive(&http, url, sha256).await?;
-    let (paths, version, fallback_bin) = (
-        paths.clone(),
-        version.to_owned(),
-        fallback_bin.to_path_buf(),
-    );
-    blocking(move || install_bundle(&paths, &bytes, &version, &fallback_bin)).await
+    let (paths, version, fallback) = (paths.clone(), version.to_owned(), fallback.to_path_buf());
+    blocking(move || install_bundle(&paths, &bytes, &version, &fallback)).await
 }
 
 /// Файловая работа (распаковка, копирование, хэши) и вызовы Windows, которые идут
@@ -67,7 +63,7 @@ fn install_bundle(
     paths: &Paths,
     bytes: &[u8],
     version: &str,
-    fallback_bin: &Path,
+    fallback: &Path,
 ) -> Result<bool, ZapretError> {
     // Сначала ProgramData\KVT: удаления ниже идут от SYSTEM и не должны уйти по
     // ссылке, подложенной в чужой каталог.
@@ -82,7 +78,7 @@ fn install_bundle(
         let staging = data_dir(paths).join("zapret-bundle.new");
         let _ = std::fs::remove_dir_all(&staging);
         secure_dir(&staging)?;
-        let binaries = stage(&root, fallback_bin, &staging, version)?;
+        let binaries = stage(&root, fallback, &staging, version)?;
         if let Err(e) = check_bundle(&staging) {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(ZapretError::Rejected(Box::new(e)));
@@ -99,12 +95,13 @@ fn install_bundle(
 pub struct Prepared {
     release: zapret::Release,
     archive: Vec<u8>,
-    fallback_bin: PathBuf,
+    /// Комплект, из которого берутся программы и скрипты, если в релизе они незнакомые.
+    fallback: PathBuf,
 }
 
-/// «Обновить», шаг 1 — пока VPN и winws ещё работают: узнать последний релиз нашей
-/// линии (1.x: стратегии 2.x рассчитаны на winws2, и после установки не нашлось бы ни
-/// одной подходящей) и скачать архив (при подключённом VPN — напрямую, при неудаче через
+/// «Обновить», шаг 1 — пока VPN и winws2 ещё работают: узнать последний релиз нашей
+/// линии (2.x: стратегии другой линии рассчитаны на другой движок, и после установки не
+/// нашлось бы ни одной подходящей) и скачать архив (при подключённом VPN — напрямую, при неудаче через
 /// туннель). `Err(отчёт)` — обновлять нечего.
 pub async fn fetch_update(
     paths: &Paths,
@@ -132,18 +129,18 @@ pub async fn fetch_update(
     Ok(Ok(Prepared {
         release,
         archive,
-        fallback_bin: active.join("bin"),
+        fallback: active,
     }))
 }
 
-/// «Обновить», шаг 2 — winws уже остановлен: собрать комплект из скачанного архива.
+/// «Обновить», шаг 2 — winws2 уже остановлен: собрать комплект из скачанного архива.
 pub fn install_update(paths: &Paths, prepared: Prepared) -> Result<MaintenanceReport, ZapretError> {
     let Prepared {
         release,
         archive,
-        fallback_bin,
+        fallback,
     } = prepared;
-    let binaries = install_bundle(paths, &archive, &release.version, &fallback_bin)?;
+    let binaries = install_bundle(paths, &archive, &release.version, &fallback)?;
     let (strategies, rejected) = scan_strategies(&paths.zapret_update);
     let mut steps = vec![
         kvt_core::trf!(
@@ -162,14 +159,14 @@ pub fn install_update(paths: &Paths, prepared: Prepared) -> Result<MaintenanceRe
     }
     steps.push(if binaries {
         kvt_core::i18n::tr(
-            "winws и WinDivert — проверенные версии",
-            "winws and WinDivert are verified versions",
+            "winws2, WinDivert и скрипты Lua — проверенные версии",
+            "winws2, WinDivert and Lua scripts are verified versions",
         )
         .into()
     } else {
         kvt_core::i18n::tr(
-            "winws и WinDivert в этом релизе новые — KVT оставил проверенные прежние; новые придут с обновлением KVT",
-            "winws and WinDivert are new in this release — KVT kept the verified older ones; the new ones will come with a KVT update",
+            "winws2, WinDivert или скрипты Lua в этом релизе новые — KVT оставил проверенные прежние; новые придут с обновлением KVT",
+            "winws2, WinDivert or Lua scripts are new in this release — KVT kept the verified older ones; the new ones will come with a KVT update",
         )
         .into()
     });
@@ -237,7 +234,7 @@ pub async fn repair(paths: &Paths, touch_driver: bool) -> Result<MaintenanceRepo
             &zapret::archive_url(&version),
             zapret::ARCHIVE_SHA256,
             &version,
-            &paths.zapret.join("bin"),
+            &paths.zapret,
         )
         .await?;
         steps.push(kvt_core::trf!(

@@ -4,18 +4,18 @@
 use serde::{Deserialize, Serialize};
 
 /// Версия релиза Flowseal, с которым собран KVT (`scripts/fetch-zapret.ps1`).
-pub const FLOWSEAL_VERSION: &str = "1.10.4";
+pub const FLOWSEAL_VERSION: &str = "2.0.0";
 
 /// Архив релиза, с которым собран KVT: им «Переустановить» восстанавливает комплект.
-pub const ARCHIVE_SHA256: &str = "291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34";
-/// Линия Flowseal, которую KVT умеет запускать: 1.x работает на `winws` (zapret 1). С 2.0
-/// набор переехал на `winws2` и Lua (zapret2) — такие стратегии белый список флагов
-/// отвергнет целиком, поэтому `releases/latest` не годится: когда 2.0.0 станет стабильным,
-/// он вернёт именно его. Берётся список релизов, а в нём — лучший стабильный 1.x.
-pub const ENGINE_MAJOR: u64 = 1;
+pub const ARCHIVE_SHA256: &str = "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70";
+/// Линия Flowseal, которую KVT умеет запускать: 2.x работает на `winws2` и Lua (zapret2).
+/// Линия 1.x была на `winws` (zapret 1) — её стратегии белый список больше не примет.
+/// Следующую линию (3.x) KVT тоже не ставит сам, поэтому `releases/latest` не годится:
+/// берётся список релизов, а в нём — лучший стабильный 2.x.
+pub const ENGINE_MAJOR: u64 = 2;
 
 /// Последние релизы одним запросом (в списке и предварительные: по ним видно, что вышла
-/// следующая линия). Двадцати хватает с запасом: стабильный 1.x должен быть среди них.
+/// следующая линия). Двадцати хватает с запасом: стабильный 2.x должен быть среди них.
 pub const RELEASES_API: &str =
     "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases?per_page=20";
 const DOWNLOAD_PREFIX: &str =
@@ -25,9 +25,9 @@ pub fn archive_url(version: &str) -> String {
     format!("{DOWNLOAD_PREFIX}{version}/zapret-discord-youtube-{version}.zip")
 }
 
-/// Исполняемые файлы комплекта: они работают от SYSTEM.
+/// Исполняемые файлы комплекта (`bin`): они работают от SYSTEM.
 pub const BINARIES: &[&str] = &[
-    "winws.exe",
+    "winws2.exe",
     "WinDivert.dll",
     "WinDivert64.sys",
     "cygwin1.dll",
@@ -36,14 +36,17 @@ pub const BINARIES: &[&str] = &[
 /// Проверенные SHA-256 исполняемых файлов. Служба сверяет их перед каждым запуском,
 /// а обновление Flowseal принимает новые файлы, только если их хэш есть здесь:
 /// новые исполняемые файлы приходят с обновлением KVT, а не из интернета.
+///
+/// Flowseal 2.0.0 несёт файлы официального релиза bol-van/zapret2 v1.0.7
+/// (`binaries/windows-x86_64`, хэши совпадают с его `sha256sum.txt`).
 pub const BINARY_HASHES: &[(&str, &str)] = &[
     (
-        "winws.exe",
-        "affb4f69d2ea302a7abccd5325d81826e140ddae014f1e070bc4a6c0dd555188",
+        "winws2.exe",
+        "9f25492575ff7c3f9e0d6211daac85704c309a0ca695423f0276d9ebde3156aa",
     ),
     (
         "WinDivert.dll",
-        "c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2",
+        "16abd6a029e65557c6a309bea7b13bf81fff4e193567582e1cddbf6719f323e0",
     ),
     (
         "WinDivert64.sys",
@@ -55,13 +58,60 @@ pub const BINARY_HASHES: &[(&str, &str)] = &[
     ),
 ];
 
-pub fn binary_known(name: &str, sha256: &str) -> bool {
-    BINARY_HASHES
+/// Скрипты Lua комплекта (`lua`). Это код: winws2 выполняет его от SYSTEM со
+/// стандартными библиотеками Lua (файлы, процессы), поэтому скрипты проверяются так же,
+/// как программы, — по SHA-256 перед каждым запуском и при обновлении.
+///
+/// `zapret-lib.lua` и `zapret-antidpi.lua` — из zapret2 v1.0.7 (тот же текст, переводы
+/// строк CRLF), остальные — Flowseal: загрузка фейков из `bin`, `quic_upgrade` и YouTube WS.
+pub const LUA_HASHES: &[(&str, &str)] = &[
+    (
+        "zapret-lib.lua",
+        "030c92f6b42d98348c4f7d2ffa1a27af6743baa0bb38fa45cc0a08d6b02ea150",
+    ),
+    (
+        "zapret-antidpi.lua",
+        "e4e07321921e8f28d2e93844d51674eddff19901d04f8f659ae06d589edd7ce7",
+    ),
+    (
+        "blobs.lua",
+        "7442f8f32d4d72ef6b24b754f02c9dbba2e40b0c609865350178a21ac984b18e",
+    ),
+    (
+        "quic-upgrade.lua",
+        "3442b4a6a2cf17231750ea679a46f3f555a664f53b8fbf7d1b4cfb9b6d23c6b1",
+    ),
+    (
+        "wssize-compensate.lua",
+        "c35f447284eca0c3f17ac8520e004ef88230a74be3863e5dd6ece2d9a8e7b02a",
+    ),
+    (
+        "wssize-retry.lua",
+        "e4b9c19ce54f1ff5a6e8cd775147fc6e43d8bfeb6f1865210ee67a264a67608e",
+    ),
+];
+
+fn known(table: &[(&str, &str)], name: &str, sha256: &str) -> bool {
+    table
         .iter()
         .any(|(n, h)| n.eq_ignore_ascii_case(name) && h.eq_ignore_ascii_case(sha256))
 }
 
-/// Версия Flowseal: только цифры и точки (`1.10.4`).
+pub fn binary_known(name: &str, sha256: &str) -> bool {
+    known(BINARY_HASHES, name, sha256)
+}
+
+/// Скрипт Lua с таким именем и хэшем KVT знает ([`LUA_HASHES`]).
+pub fn lua_known(name: &str, sha256: &str) -> bool {
+    known(LUA_HASHES, name, sha256)
+}
+
+/// Имена скриптов Lua комплекта.
+pub fn lua_scripts() -> impl Iterator<Item = &'static str> {
+    LUA_HASHES.iter().map(|(n, _)| *n)
+}
+
+/// Версия Flowseal: только цифры и точки (`2.0.0`).
 pub fn valid_version(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 20
@@ -69,7 +119,7 @@ pub fn valid_version(v: &str) -> bool {
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// `a` новее `b` (по числам: 1.10.4 новее 1.9.9).
+/// `a` новее `b` (по числам: 2.0.10 новее 2.0.9).
 pub fn newer(a: &str, b: &str) -> bool {
     let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
     parts(a) > parts(b)
@@ -82,7 +132,7 @@ pub struct Release {
     pub version: String,
     pub zip_url: String,
     pub sha256: String,
-    /// Версия следующей линии (`2.0.0-rc2`), если Flowseal её уже выпустил — в том числе
+    /// Версия следующей линии (`3.0.0-rc`), если Flowseal её уже выпустил — в том числе
     /// предварительную. KVT её не ставит: окно только сообщает, что она есть.
     #[serde(default)]
     pub newer_line: Option<String>,
@@ -140,7 +190,7 @@ impl RawRelease {
     }
 }
 
-/// Номер линии по началу версии: `2.0.0-rc2` → 2. Не число (или не влезает в `u64`) —
+/// Номер линии по началу версии: `3.0.0-rc2` → 3. Не число (или не влезает в `u64`) —
 /// `None`.
 fn major(version: &str) -> Option<u64> {
     let digits: String = version.chars().take_while(char::is_ascii_digit).collect();

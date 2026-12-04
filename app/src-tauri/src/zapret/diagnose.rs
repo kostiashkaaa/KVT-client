@@ -268,14 +268,14 @@ pub fn conclude(f: &ZapretFacts) -> ZapretDiagnosis {
 
     if let ServiceStatus::Failed { reason, .. } = service {
         if reason.contains("zapret") {
-            step(&mut steps, "winws", StepState::Fail, reason.clone());
+            step(&mut steps, "winws2", StepState::Fail, reason.clone());
             return done(
                 steps,
                 Tone::Error,
                 tr("zapret остановился", "zapret stopped"),
                 tr(
-                    "winws завершился сам — чаще всего мешает драйвер WinDivert или антивирус. Переустановка ставит драйвер заново.",
-                    "winws exited on its own — usually the WinDivert driver or antivirus interferes. Reinstalling sets up the driver again.",
+                    "winws2 завершился сам — чаще всего мешает драйвер WinDivert или антивирус. Переустановка ставит драйвер заново.",
+                    "winws2 exited on its own — usually the WinDivert driver or antivirus interferes. Reinstalling sets up the driver again.",
                 )
                 .into(),
                 Some(ZapretFix::Repair),

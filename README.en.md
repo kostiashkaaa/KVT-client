@@ -153,7 +153,7 @@ Windows.
 </details>
 
 <details>
-<summary><b>My antivirus flags WinDivert or winws</b></summary>
+<summary><b>My antivirus flags WinDivert or winws2</b></summary>
 
 Those are zapret components. The WinDivert driver intercepts packets to get around
 YouTube and Discord throttling, which is how every DPI bypass works, and some antivirus

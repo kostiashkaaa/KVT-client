@@ -7,13 +7,16 @@ import { demo } from "./preview";
 
 export type GameFilter = "off" | "tcp" | "udp" | "all";
 
+/** Режим YouTube WS (профиль Flowseal для загрузки видео): выключен или один из трёх. */
+export type YoutubeWs = "off" | "fake" | "disorder" | "disorder2";
+
 export interface ZapretStrategy {
   /** Имя файла стратегии Flowseal без .bat: «general (ALT4)». */
   id: string;
   /** «ALT4», «Основная». */
   title: string;
   recommended: boolean;
-  /** Нужны TCP timestamps (fooling=ts). */
+  /** Нужны TCP timestamps (стратегия подделывает tcp_ts). */
   needsTimestamps: boolean;
 }
 
@@ -23,6 +26,8 @@ export interface ZapretChoice {
   gameFilter: GameFilter;
   /** Разрешить включать TCP timestamps для стратегий, которым они нужны. */
   tcpTimestamps: boolean;
+  /** Режим YouTube WS; по умолчанию — «disorder», как у Flowseal. */
+  youtubeWs: YoutubeWs;
   /** Итог автоподбора для каждой сети. */
   byNetwork: Record<string, string>;
   /** Обход по IP-списку Flowseal, а не только по доменам. */
@@ -35,6 +40,8 @@ export interface ZapretChoice {
   telegram: boolean;
   /** Путь прокси в «Гибриде»: сначала через VPN или всегда мимо него. */
   telegramRoute: TelegramRoute;
+  /** Линия Flowseal, под которую подобран `byNetwork` (окно его не меняет). */
+  engine?: number;
 }
 
 export type TelegramRoute = "vpn_first" | "direct";
@@ -43,6 +50,7 @@ export const defaultZapret = (): ZapretChoice => ({
   strategy: null,
   gameFilter: "off",
   tcpTimestamps: true,
+  youtubeWs: "disorder",
   byNetwork: {},
   ipset: false,
   autoCheck: true,
@@ -213,12 +221,12 @@ export interface ZapretInfo {
 }
 
 export interface FlowsealRelease {
-  /** Последний стабильный релиз линии 1.x — её KVT умеет ставить. */
+  /** Последний стабильный релиз линии 2.x — её KVT умеет ставить. */
   version: string;
   zipUrl: string;
   sha256: string;
-  /** Следующая линия Flowseal (zapret2), если вышла, — в том числе предварительная
-   *  (`2.0.0-rc2`). KVT её не ставит: перейдёт вместе с обновлением KVT. */
+  /** Следующая линия Flowseal (3.x), если вышла, — в том числе предварительная
+   *  (`3.0.0-rc`). KVT её не ставит: перейдёт вместе с обновлением KVT. */
   newerLine: string | null;
 }
 
@@ -291,12 +299,12 @@ const previewCheck = (passed: number): ZapretCheck => ({
 export async function zapretInfo(): Promise<ZapretInfo> {
   if (!inTauri) {
     return {
-      version: "1.10.4",
-      bundledVersion: "1.10.4",
+      version: "2.0.0",
+      bundledVersion: "2.0.0",
       updated: false,
       ok: true,
       problem: null,
-      strategies: 22,
+      strategies: 24,
       rejected: [],
       driver: "stopped",
     };
@@ -307,7 +315,7 @@ export async function zapretInfo(): Promise<ZapretInfo> {
 export async function zapretLatest(force = false): Promise<FlowsealRelease> {
   if (!inTauri) {
     await new Promise((r) => setTimeout(r, 400));
-    return { version: "1.10.5", zipUrl: "", sha256: "", newerLine: "2.0.0-rc2" };
+    return { version: "2.0.1", zipUrl: "", sha256: "", newerLine: null };
   }
   return invoke<FlowsealRelease>("zapret_latest", { force });
 }
@@ -316,13 +324,13 @@ export async function zapretUpdate(): Promise<MaintenanceReport> {
   if (!inTauri) {
     await new Promise((r) => setTimeout(r, 1200));
     return {
-      version: "1.10.5",
+      version: "2.0.1",
       changed: true,
       binariesUpdated: true,
       steps: [
-        t("Скачан релиз 1.10.5 (SHA-256 сверен с GitHub)", "Downloaded release 1.10.5 (SHA-256 checked against GitHub)"),
-        t("Стратегий: 22", "Strategies: 22"),
-        t("winws и WinDivert — проверенные версии", "winws and WinDivert are verified versions"),
+        t("Скачан релиз 2.0.1 (SHA-256 сверен с GitHub)", "Downloaded release 2.0.1 (SHA-256 checked against GitHub)"),
+        t("Стратегий: 24", "Strategies: 24"),
+        t("winws2, WinDivert и скрипты Lua — проверенные версии", "winws2, WinDivert and Lua scripts are verified versions"),
       ],
     };
   }
@@ -333,12 +341,12 @@ export async function zapretRepair(): Promise<MaintenanceReport> {
   if (!inTauri) {
     await new Promise((r) => setTimeout(r, 1200));
     return {
-      version: "1.10.4",
+      version: "2.0.0",
       changed: true,
       binariesUpdated: false,
       steps: [
         t("Рабочие списки сброшены — создадутся при запуске", "Working lists reset — they'll be recreated on start"),
-        t("Файлы комплекта целы (Flowseal 1.10.4)", "Bundle files are intact (Flowseal 1.10.4)"),
+        t("Файлы комплекта целы (Flowseal 2.0.0)", "Bundle files are intact (Flowseal 2.0.0)"),
         t("Драйвер WinDivert удалён — установится заново при запуске", "WinDivert driver removed — it'll be reinstalled on start"),
       ],
     };
@@ -376,7 +384,7 @@ export async function zapretDiagnose(): Promise<ZapretDiagnosis> {
         {
           title: t("Файлы zapret", "zapret files"),
           state: "ok",
-          detail: t("Flowseal 1.10.4, стратегий: 22", "Flowseal 1.10.4, strategies: 22"),
+          detail: t("Flowseal 2.0.0, стратегий: 24", "Flowseal 2.0.0, strategies: 24"),
         },
         { title: t("Другие обходы", "Other bypasses"), state: "ok", detail: t("Не найдены", "None found") },
         { title: "zapret", state: "ok", detail: t("Работает, стратегия «ALT4»", "Working, strategy “ALT4”") },
