@@ -5,31 +5,36 @@
 //! Прокси запускает окно (KVT в трее), а не служба: прав ему не нужно, и чужой
 //! сетевой код не должен работать от SYSTEM. Процесс живёт в Job Object с
 //! `KILL_ON_JOB_CLOSE` — закрылся KVT, закрылся и прокси. Перед каждым запуском
-//! сверяется SHA-256 исполняемого файла. Слушает только `127.0.0.1`.
+//! сверяется SHA-256 исполняемого файла: из поставки — с закреплённым в коде, скачанного
+//! кнопкой «Обновить прокси» — с записанным при установке (`update.rs`). Слушает только
+//! `127.0.0.1`.
 //!
 //! Состояние сверяется с режимом при каждом обновлении трея (раз в 5 секунд и
 //! после действий пользователя): нужен — запущен, не нужен — остановлен.
 
 #![allow(unsafe_code)]
 
+mod error;
+mod job;
+mod log;
 mod net;
+mod update;
+
+pub use log::log_tail;
 
 use crate::{query_status, AppState};
+use error::TgProxyError;
+use job::Job;
 use kvt_core::ipc::ServiceStatus;
 use kvt_core::netlog::Purpose;
 use kvt_core::tgproxy;
+use log::{sanitize_log, LOG_PATH};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-};
+use windows_sys::Win32::Foundation::HANDLE;
 
 /// tg-ws-proxy-rs 2.7.2 (`scripts/fetch-tgproxy.ps1`): версия и хэш меняются вместе —
 /// тест `pinned_version_matches_fetch_script` сверяет их со скриптом.
@@ -43,59 +48,13 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 const SECRET_FILE: &str = "tgproxy.key";
 const DOMAINS_FILE: &str = "tgproxy-domains.txt";
 
-/// Job Object «убить при закрытии»: прокси не переживает KVT, даже аварийный выход.
-struct Job(HANDLE);
-
-// SAFETY: handle job-объекта можно использовать из любого потока.
-unsafe impl Send for Job {}
-
-impl Job {
-    fn kill_on_close() -> std::io::Result<Self> {
-        // SAFETY: без атрибутов и имени — анонимный job.
-        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if handle.is_null() {
-            return Err(std::io::Error::last_os_error());
-        }
-        let job = Job(handle);
-        // SAFETY: структура из простых полей, нули — допустимое значение.
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: указатель и точный размер структуры нужного класса.
-        let ok = unsafe {
-            SetInformationJobObject(
-                job.0,
-                JobObjectExtendedLimitInformation,
-                (&raw const info).cast(),
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-        };
-        if ok == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(job)
-    }
-
-    fn assign(&self, process: HANDLE) -> std::io::Result<()> {
-        // SAFETY: оба handle валидны на время вызова.
-        if unsafe { AssignProcessToJobObject(self.0, process) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        // SAFETY: handle создан в kill_on_close и закрывается один раз;
-        // закрытие последнего handle завершает процессы job-объекта.
-        unsafe { CloseHandle(self.0) };
-    }
-}
-
 struct Running {
     child: tokio::process::Child,
     _job: Job,
     started: Instant,
+    /// Версия работающей программы и скачана ли она кнопкой «Обновить прокси».
+    version: String,
+    updated: bool,
 }
 
 #[derive(Default)]
@@ -106,6 +65,20 @@ struct Inner {
 }
 
 static INNER: tokio::sync::Mutex<Option<Inner>> = tokio::sync::Mutex::const_new(None);
+/// Последняя запущенная версия и скачана ли она — для экспорта диагностики.
+static LAST_STARTED: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+/// Какая версия прокси запускалась последней — для экспорта диагностики (по-русски).
+pub fn diag() -> serde_json::Value {
+    match LAST_STARTED.lock().ok().and_then(|l| l.clone()) {
+        Some((version, updated)) => serde_json::json!({
+            "версия": version,
+            "откуда": if updated { "обновление из окна" } else { "поставка KVT" },
+            "вПоставке": VERSION,
+        }),
+        None => serde_json::json!({ "версия": "не запускался", "вПоставке": VERSION }),
+    }
+}
 
 /// Домены Cloudflare: последние известные (из файла или сети) и когда их проверяли.
 #[derive(Default)]
@@ -165,113 +138,30 @@ fn exe_path() -> Option<PathBuf> {
     )
 }
 
-/// Почему прокси для Telegram не запустился или не получил список доменов.
-/// В окно и журнал — текстом (`Display`).
-#[derive(Debug, thiserror::Error)]
-enum TgProxyError {
-    #[error("{}", kvt_core::i18n::tr(
-        "Не найден прокси для Telegram. Переустановите KVT (для разработки: scripts\\fetch-tgproxy.ps1).",
-        "The Telegram proxy wasn't found. Reinstall KVT (for development: scripts\\fetch-tgproxy.ps1).",
-    ))]
-    Missing,
-    #[error(
-        "{}",
-        kvt_core::i18n::tr(
-            "Файл прокси для Telegram изменён — KVT его не запустит. Переустановите KVT.",
-            "The Telegram proxy file was modified — KVT won't run it. Reinstall KVT.",
-        )
-    )]
-    Modified,
-    #[error(
-        "{}",
-        kvt_core::i18n::tr(
-            "Не удалось создать ключ прокси для Telegram.",
-            "Couldn't create the Telegram proxy key.",
-        )
-    )]
-    Key,
-    #[error(
-        "{}",
-        kvt_core::i18n::tr(
-            "Не найдена папка настроек Windows.",
-            "The Windows settings folder wasn't found.",
-        )
-    )]
-    NoConfigFolder,
-    #[error(
-        "{}",
-        kvt_core::i18n::tr("Не найден каталог программы.", "The app folder wasn't found.")
-    )]
-    NoAppFolder,
-    #[error(
-        "{}",
-        kvt_core::i18n::tr("Не найдена папка данных.", "The data folder wasn't found.")
-    )]
-    NoDataFolder,
-    #[error("{}", kvt_core::trf!(
-        "Порт {} занят другой программой — скорее всего, уже запущен другой прокси для Telegram (например, tg-ws-proxy Flowseal). Закройте его: адрес у прокси KVT тот же, Telegram перенастраивать не нужно.",
-        "Port {} is taken by another app — most likely another Telegram proxy is running (e.g. Flowseal's tg-ws-proxy). Close it: KVT's proxy has the same address, so Telegram needs no reconfiguring.",
-        tgproxy::PORT
-    ))]
-    PortBusy,
-    #[error("{}", kvt_core::trf!(
-        "Прокси для Telegram не запустился: {}",
-        "The Telegram proxy didn't start: {}",
-        .0
-    ))]
-    Start(String),
-    /// Файловая операция, DPAPI, Job Object или сетевой клиент; текст — от системы.
-    #[error("{0}")]
-    Io(String),
-    /// Лимит `NetGovernor` к GitHub.
-    #[error(transparent)]
-    Throttled(#[from] crate::fetch::FetchError),
-    #[error("{}", kvt_core::trf!("GitHub ответил ошибкой {}", "GitHub returned error {}", .0))]
-    Status(u16),
-    #[error(
-        "{}",
-        kvt_core::i18n::tr("слишком большой ответ", "response too large")
-    )]
-    TooLarge,
-    #[error("{}", kvt_core::i18n::tr("пустой список", "empty list"))]
-    EmptyList,
-    #[error(
-        "{}",
-        kvt_core::i18n::tr("ответ GitHub не разобран", "couldn't read the GitHub response")
-    )]
-    BadAnswer,
-    #[error(
-        "{}",
-        kvt_core::i18n::tr(
-            "Список уже обновляется — подождите несколько секунд.",
-            "The list is already being updated — wait a few seconds."
-        )
-    )]
-    Busy,
-}
-
-impl From<TgProxyError> for String {
-    fn from(e: TgProxyError) -> Self {
-        e.to_string()
-    }
-}
-
-impl TgProxyError {
-    fn io(e: impl std::fmt::Display) -> Self {
-        Self::Io(e.to_string())
-    }
-}
-
+/// Программа прокси из поставки — та, что закреплена в коде.
 fn verify(exe: &Path) -> Result<(), TgProxyError> {
     let bytes = std::fs::read(exe).map_err(|_| TgProxyError::Missing)?;
-    let hash: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if hash != EXE_SHA256 {
+    if update::sha256_hex(&bytes) != EXE_SHA256 {
         return Err(TgProxyError::Modified);
     }
     Ok(())
+}
+
+/// Запуск программы прокси без окна и без переменных `TG_*` пользователя: ими
+/// tg-ws-proxy заменяет флаги и мог бы, например, открыть ещё и SOCKS-порт.
+fn command(exe: &Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(exe);
+    for (key, _) in std::env::vars_os() {
+        let inherited = key.to_str().is_some_and(|k| {
+            k.get(..tgproxy::ENV_PREFIX.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(tgproxy::ENV_PREFIX))
+        });
+        if inherited {
+            cmd.env_remove(&key);
+        }
+    }
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
 }
 
 /// 16 случайных байт из системного генератора Windows.
@@ -458,55 +348,12 @@ fn port_busy() -> bool {
     std::net::TcpListener::bind(("127.0.0.1", tgproxy::PORT)).is_err()
 }
 
-/// Журнал прокси — последние строки, без секрета (для экспорта диагностики).
-pub fn log_tail() -> String {
-    let Some(path) = LOG_PATH.lock().ok().and_then(|p| p.clone()) else {
-        return String::new();
-    };
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(300);
-    lines[start..]
-        .iter()
-        .map(|l| mask_secret(l))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Прокси печатает секрет при запуске (строка `Secret:` и ссылка `secret=dd…`).
-fn mask_secret(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut run = String::new();
-    let flush = |run: &mut String, out: &mut String| {
-        // 32 и больше шестнадцатеричных символов подряд — секрет (с `dd`/`ee` или без).
-        if run.len() >= 32 {
-            out.push_str("<скрыто>");
-        } else {
-            out.push_str(run);
-        }
-        run.clear();
-    };
-    for c in line.chars() {
-        if c.is_ascii_hexdigit() {
-            run.push(c);
-        } else {
-            flush(&mut run, &mut out);
-            out.push(c);
-        }
-    }
-    flush(&mut run, &mut out);
-    out
-}
-
-static LOG_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
-
 /// Если прокси завершился так быстро — это не сбой в работе, а ошибка запуска
 /// (порт, антивирус): перезапускать каждые 5 секунд бессмысленно.
 const EARLY_EXIT: Duration = Duration::from_secs(15);
 
 async fn start(app: &AppHandle) -> Result<Running, TgProxyError> {
-    let exe = exe_path().ok_or(TgProxyError::NoAppFolder)?;
-    verify(&exe)?;
+    let exe = update::select(app)?;
     if port_busy() {
         return Err(TgProxyError::PortBusy);
     }
@@ -532,23 +379,12 @@ async fn start(app: &AppHandle) -> Result<Running, TgProxyError> {
     sanitize_log();
     let domains = domains();
     let args = tgproxy::args(&domains, &log.to_string_lossy());
-    let mut cmd = tokio::process::Command::new(&exe);
-    for (key, _) in std::env::vars_os() {
-        let inherited = key.to_str().is_some_and(|k| {
-            k.get(..tgproxy::ENV_PREFIX.len())
-                .is_some_and(|p| p.eq_ignore_ascii_case(tgproxy::ENV_PREFIX))
-        });
-        if inherited {
-            cmd.env_remove(&key);
-        }
-    }
-    let child = cmd
+    let child = command(&exe.path)
         .env(tgproxy::SECRET_ENV, &secret)
         .args(&args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| TgProxyError::Start(e.to_string()))?;
@@ -556,11 +392,16 @@ async fn start(app: &AppHandle) -> Result<Running, TgProxyError> {
     if let Some(handle) = child.raw_handle() {
         job.assign(handle as HANDLE).map_err(TgProxyError::io)?;
     }
-    tracing::info!("прокси Telegram запущен");
+    tracing::info!(version = %exe.version, updated = exe.updated, "прокси Telegram запущен");
+    if let Ok(mut last) = LAST_STARTED.lock() {
+        *last = Some((exe.version.clone(), exe.updated));
+    }
     Ok(Running {
         child,
         _job: job,
         started: Instant::now(),
+        version: exe.version,
+        updated: exe.updated,
     })
 }
 
@@ -572,28 +413,6 @@ async fn stop(inner: &mut Inner) {
     // Прокси печатает секрет в свой журнал; пока он не работает — маскируем файл
     // (С-14 аудита): открытого секрета на диске не остаётся.
     sanitize_log();
-}
-
-/// Маскирует секрет в журнале прокси (и в `.log.1`) на диске — не только при
-/// чтении в окно. Вызывается при остановке прокси и перед его запуском: остаток
-/// с прошлого запуска не должен лежать открытым, пока прокси не работает.
-fn sanitize_log() {
-    let Some(path) = LOG_PATH.lock().ok().and_then(|p| p.clone()) else {
-        return;
-    };
-    for path in [path.clone(), path.with_extension("log.1")] {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let masked: String = text.lines().map(mask_secret).collect::<Vec<_>>().join("\n");
-        if masked != text {
-            if let Err(e) = std::fs::write(&path, &masked) {
-                tracing::warn!(error = %e, "журнал прокси не очищен от секрета");
-            } else {
-                tracing::info!("секрет прокси убран из журнала на диске");
-            }
-        }
-    }
 }
 
 /// Приводит прокси в соответствие с режимом. Повторный вызов, пока идёт прежний,
@@ -629,13 +448,17 @@ pub async fn sync(app: &AppHandle, status: Option<&ServiceStatus>) {
             return;
         }
         let early = !alive && r.started.elapsed() < EARLY_EXIT;
+        // Скачанная версия не работает — сразу версия из поставки, без минуты ожидания.
+        let rejected = (early && r.updated).then(|| r.version.clone());
         if early {
             tracing::warn!("прокси Telegram завершился сразу после запуска");
         } else if !alive {
             tracing::warn!("прокси Telegram завершился — перезапуск");
         }
         stop(inner).await;
-        if early {
+        if let Some(version) = rejected {
+            update::reject(app, &version);
+        } else if early {
             // Повтор через минуту, а не каждые 5 секунд.
             inner.error = Some((
                 Instant::now(),
@@ -679,8 +502,14 @@ pub struct TgProxyStatus {
     /// Почему не запустился (если пытались).
     error: Option<String>,
     port: u16,
-    /// Версия прокси, закреплённая в KVT.
-    version: &'static str,
+    /// Версия прокси, которая работает (или запустится).
+    version: String,
+    /// Версия из поставки KVT.
+    bundled_version: &'static str,
+    /// Работает версия, скачанная кнопкой «Обновить прокси».
+    updated: bool,
+    /// Скачанная версия завершилась сразу после запуска, и KVT вернулся к версии из поставки.
+    update_rejected: Option<String>,
     /// Сколько доменов Cloudflare в работе.
     domains: usize,
     /// Когда список доменов получен (секунды Unix); `None` — встроенный, свежий не получен.
@@ -692,26 +521,82 @@ pub async fn tg_proxy_status(app: AppHandle) -> TgProxyStatus {
     load_domains(&app);
     let mut guard = INNER.lock().await;
     let inner = guard.get_or_insert_with(Inner::default);
-    let running = inner
-        .running
-        .as_mut()
-        .is_some_and(|r| matches!(r.child.try_wait(), Ok(None)));
+    let alive = inner.running.as_mut().and_then(|r| {
+        matches!(r.child.try_wait(), Ok(None)).then(|| (r.version.clone(), r.updated))
+    });
+    let running = alive.is_some();
+    let (version, updated) = alive.unwrap_or_else(|| update::current(&app));
     let (domains, domains_updated) = domains_info();
     TgProxyStatus {
         running,
         error: inner.error.as_ref().map(|(_, e)| e.clone()),
         port: tgproxy::PORT,
-        version: VERSION,
+        version,
+        bundled_version: VERSION,
+        updated,
+        update_rejected: update::rejected(),
         domains,
         domains_updated,
     }
 }
 
-/// Последняя вышедшая версия прокси (один запрос к GitHub, ответ живёт 6 часов). Окно
-/// только сообщает о ней: исполняемый файл закреплён по SHA-256 и приходит с KVT.
+/// Последняя вышедшая версия прокси (один запрос к GitHub, ответ живёт 6 часов). Есть
+/// новее — окно предлагает «Обновить прокси».
 #[tauri::command]
 pub async fn tg_proxy_latest(force: bool, state: State<'_, AppState>) -> Result<String, String> {
     Ok(net::latest(force, &state).await?)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyUpdate {
+    /// Версия, которая теперь работает (или запустится).
+    version: String,
+    /// Поставлена новая версия; `false` — новее не было.
+    installed: bool,
+    /// Прокси работал и перезапущен с новой версией.
+    restarted: bool,
+}
+
+/// «Обновить прокси»: последний релиз tg-ws-proxy-rs без ожидания выпуска KVT (см.
+/// `tgproxy/update.rs`). Работающий прокси перезапускается с новой версией.
+#[tauri::command]
+pub async fn tg_proxy_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ProxyUpdate, String> {
+    match update::install(&app, &state).await? {
+        update::Installed::Latest(version) => Ok(ProxyUpdate {
+            version,
+            installed: false,
+            restarted: false,
+        }),
+        update::Installed::New(version) => Ok(ProxyUpdate {
+            version,
+            installed: true,
+            restarted: restart(&app).await,
+        }),
+    }
+}
+
+/// «Вернуть версию из KVT»: скачанные версии удаляются, прокси перезапускается с версией
+/// из поставки. `true` — прокси работал и перезапущен.
+#[tauri::command]
+pub async fn tg_proxy_reset(app: AppHandle) -> Result<bool, String> {
+    let was_running = {
+        let mut guard = INNER.lock().await;
+        let inner = guard.get_or_insert_with(Inner::default);
+        let was_running = inner.running.is_some();
+        // Работающая программа держит свой файл — сначала остановить.
+        stop(inner).await;
+        inner.error = None;
+        update::remove(&app)?;
+        was_running
+    };
+    if was_running {
+        kick(&app);
+    }
+    Ok(was_running)
 }
 
 #[derive(Serialize)]
@@ -776,7 +661,7 @@ pub fn tg_proxy_link(app: AppHandle) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mask_secret, want, Want, EXE_SHA256, VERSION};
+    use super::{want, Want, EXE_SHA256, VERSION};
     use kvt_core::core_select::CoreKind;
     use kvt_core::ipc::ServiceStatus;
 
@@ -813,22 +698,5 @@ mod tests {
         assert_eq!(want(true, Some(&blocked)), Want::Keep);
         assert_eq!(want(true, Some(&ServiceStatus::Disconnected)), Want::Stop);
         assert_eq!(want(false, Some(&connected)), Want::Stop);
-    }
-
-    #[test]
-    fn secret_never_reaches_diagnostics() {
-        let s = "00112233445566778899aabbccddeeff";
-        assert_eq!(
-            mask_secret(&format!("  Secret:        {s}")),
-            "  Secret:        <скрыто>"
-        );
-        assert_eq!(
-            mask_secret(&format!(
-                "tg://proxy?server=127.0.0.1&port=1443&secret=dd{s}"
-            )),
-            "tg://proxy?server=127.0.0.1&port=1443&secret=<скрыто>"
-        );
-        let plain = "[127.0.0.1:61876] DC203 → CF proxy pool hit (kws203.pclead.co.uk)";
-        assert_eq!(mask_secret(plain), plain);
     }
 }

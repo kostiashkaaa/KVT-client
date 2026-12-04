@@ -1,12 +1,14 @@
 <script lang="ts">
   // Версии и данные прокси для Telegram в карточке «Версия и обслуживание»: версия прокси
-  // и есть ли новее, сколько доменов Cloudflare и когда они получены, «Обновить домены».
-  // Сам прокси с сети не ставится — он закреплён по SHA-256 и приходит с обновлением KVT.
+  // и есть ли новее, «Обновить прокси» (последний релиз tg-ws-proxy-rs без выпуска KVT) и
+  // «Вернуть версию из KVT», сколько доменов Cloudflare и когда они получены, «Обновить домены».
   import { count, t } from "../i18n";
   import {
     tgProxyLatest,
     tgProxyRefreshDomains,
+    tgProxyReset,
     tgProxyStatus,
+    tgProxyUpdate,
     type TgProxyStatus,
   } from "../api";
   import { ago } from "../services/format";
@@ -18,6 +20,7 @@
   let latestError = $state(false);
   let checkingLatest = $state(true);
   let refreshing = $state(false);
+  let updating = $state(false);
   let result = $state<string | null>(null);
   let failed = $state(false);
 
@@ -43,6 +46,45 @@
     return false;
   }
   const updateAvailable = $derived(latest && status ? newer(latest, status.version) : false);
+
+  async function updateProxy() {
+    updating = true;
+    result = null;
+    failed = false;
+    try {
+      const r = await tgProxyUpdate();
+      result = !r.installed
+        ? t(`Новее нет: работает ${r.version}.`, `Nothing newer: ${r.version} is running.`)
+        : r.restarted
+          ? t(`Прокси обновлён до ${r.version} и перезапущен.`, `The proxy is updated to ${r.version} and restarted.`)
+          : t(`Прокси обновлён до ${r.version}, версия запустится со следующим включением.`, `The proxy is updated to ${r.version}; it starts next time the proxy runs.`);
+      await loadStatus();
+    } catch (e) {
+      failed = true;
+      result = message(e);
+    } finally {
+      updating = false;
+    }
+  }
+
+  async function resetProxy() {
+    updating = true;
+    result = null;
+    failed = false;
+    try {
+      const restarted = await tgProxyReset();
+      await loadStatus();
+      const v = status?.bundledVersion ?? "";
+      result = restarted
+        ? t(`Возвращена версия ${v} из KVT, прокси перезапущен.`, `Back to ${v} from KVT; the proxy restarted.`)
+        : t(`Возвращена версия ${v} из KVT.`, `Back to ${v} from KVT.`);
+    } catch (e) {
+      failed = true;
+      result = message(e);
+    } finally {
+      updating = false;
+    }
+  }
 
   async function refreshDomains() {
     refreshing = true;
@@ -73,8 +115,11 @@
       <dd>
         {status.version}
         <span class="caption">
+          {#if status.updated}
+            {t(`· обновлён из окна, в KVT — ${status.bundledVersion}`, `· updated here; KVT ships ${status.bundledVersion}`)}
+          {/if}
           {#if updateAvailable && latest}
-            {t(`· вышла ${latest} — придёт с обновлением KVT`, `· ${latest} is out — it will come with a KVT update`)}
+            {t(`· вышла ${latest}`, `· ${latest} is out`)}
           {:else if latest}
             {t("· последняя", "· latest")}
           {:else if latestError}
@@ -96,7 +141,22 @@
         </span>
       </dd>
     </dl>
+    {#if status.updateRejected}
+      <p class="note">
+        {t(`Версия ${status.updateRejected} завершилась сразу после запуска — KVT вернулся к ${status.bundledVersion} из поставки.`, `Version ${status.updateRejected} exited right after starting — KVT went back to ${status.bundledVersion} it ships with.`)}
+      </p>
+    {/if}
     <div class="actions">
+      {#if updateAvailable && latest}
+        <button class="btn" class:busy={updating} disabled={updating} onclick={updateProxy}>
+          {t(`Обновить прокси до ${latest}`, `Update the proxy to ${latest}`)}
+        </button>
+      {/if}
+      {#if status.updated}
+        <button class="btn" class:busy={updating} disabled={updating} onclick={resetProxy}>
+          {t("Вернуть версию из KVT", "Use the version from KVT")}
+        </button>
+      {/if}
       <button class="btn" class:busy={refreshing} disabled={refreshing} onclick={refreshDomains}>
         {t("Обновить домены", "Update domains")}
       </button>
@@ -104,6 +164,7 @@
     {#if result}<p class={failed ? "note" : "caption"}>{result}</p>{/if}
     <p class="caption">
       {t("Домены медиа берутся из репозитория Flowseal/tg-ws-proxy раз в 6 часов, без ожидания релиза. Сама программа прокси — tg-ws-proxy-rs, порт tg-ws-proxy на Rust (MIT).", "Media domains come from the Flowseal/tg-ws-proxy repository every 6 hours, without waiting for a release. The proxy itself is tg-ws-proxy-rs, a Rust port of tg-ws-proxy (MIT).")}
+      {t("Версия из KVT проверена при выпуске. Новую KVT берёт из релизов valnesfjord/tg-ws-proxy-rs: сверяет архив с SHA-256 от GitHub и ставит, только если программа понимает настройки KVT.", "The version in KVT is checked at release. A newer one comes from valnesfjord/tg-ws-proxy-rs releases: KVT checks the archive against GitHub's SHA-256 and installs it only if the program understands KVT's settings.")}
     </p>
   </div>
 {/if}

@@ -28,11 +28,41 @@ function Install-Bundles {
         @{ File = 'zapret\bin\winws2.exe'; Script = 'fetch-zapret.ps1'; Dir = 'zapret' },
         @{ File = 'tgproxy\tg-ws-proxy.exe'; Script = 'fetch-tgproxy.ps1'; Dir = 'tgproxy' }
     )
+    $fetched = @{}
     foreach ($b in $bundles) {
-        if (Test-Path (Join-Path $debug $b.File)) { continue }
-        Write-Host "Нет $($b.File) — скачиваю ($($b.Script))…"
-        & (Join-Path $PSScriptRoot $b.Script) -Dest (Join-Path $debug $b.Dir)
+        if ($fetched.ContainsKey($b.Script)) { continue }
+        $dir = Join-Path $debug $b.Dir
+        if (-not (Test-Path (Join-Path $debug $b.File))) {
+            Write-Host "Нет $($b.File) — скачиваю ($($b.Script))…"
+        } elseif (-not (Test-BundleVersion $dir (Join-Path $PSScriptRoot $b.Script))) {
+            # Старая версия не совпадёт с хэшем, закреплённым в коде, и KVT её не запустит
+            # («файл изменён»).
+            Write-Host "$($b.Dir): версия не та, что в $($b.Script) — скачиваю заново…"
+        } else {
+            continue
+        }
+        & (Join-Path $PSScriptRoot $b.Script) -Dest $dir
+        $fetched[$b.Script] = $true
     }
+}
+
+# Скачанный комплект той же версии, что закреплена в скрипте: VERSION (zapret, прокси
+# Telegram) или versions.json (ядра) против строк Version/$version в скрипте.
+function Test-BundleVersion([string]$Dir, [string]$Script) {
+    $text = [IO.File]::ReadAllText($Script)
+    $pinned = [regex]::Matches($text, "(?m)^\s*\`$?version\s*=\s*'([^']+)'", 'IgnoreCase') |
+        ForEach-Object { $_.Groups[1].Value }
+    if (-not $pinned) { return $true }
+    $file = Join-Path $Dir 'VERSION'
+    if (Test-Path $file) {
+        return ([IO.File]::ReadAllText($file).Trim()) -eq @($pinned)[0]
+    }
+    $json = Join-Path $Dir 'versions.json'
+    if (Test-Path $json) {
+        $have = @((Get-Content $json -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties.Value)
+        return -not ($pinned | Where-Object { $have -notcontains $_ })
+    }
+    return $false
 }
 
 if ($Service) {

@@ -177,9 +177,12 @@ export {
 } from "./api/panel";
 export {
   type DomainsRefresh,
+  type ProxyUpdate,
   type TgProxyStatus,
   tgProxyStatus,
   tgProxyLatest,
+  tgProxyUpdate,
+  tgProxyReset,
   tgProxyRefreshDomains,
   tgProxyOpen,
   tgProxyLink,

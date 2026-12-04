@@ -115,6 +115,7 @@ async fn collect(state: &AppState) -> Vec<DiagFile> {
         "tunnelOk": state.tunnel.lock().ok().and_then(|t| *t),
         "choice": choice,
         "network": network.as_ref().map(|n| json!({ "kind": n.kind })),
+        "tgProxy": crate::tgproxy::diag(),
         "subscriptions": groups.iter().map(|g| json!({
             "servers": g.servers.len(),
             "byUrl": g.by_url,

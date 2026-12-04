@@ -16,26 +16,149 @@ pub const PORT: u16 = 1443;
 pub const DOMAINS_URL: &str =
     "https://raw.githubusercontent.com/Flowseal/tg-ws-proxy/refs/heads/main/.github/cfproxy-domains.txt";
 
-/// Последний релиз прокси (`tg-ws-proxy-rs`): окно только сообщает, что есть новее.
-/// Сам исполняемый файл с сети не ставится — он закреплён по SHA-256 и приходит с KVT.
+/// Последний релиз прокси (`tg-ws-proxy-rs`). Версия из поставки KVT закреплена по
+/// SHA-256; новее её пользователь ставит кнопкой «Обновить прокси» (см. [`parse_release`]).
 pub const RELEASES_API: &str =
     "https://api.github.com/repos/valnesfjord/tg-ws-proxy-rs/releases/latest";
+
+/// Архив релиза с программой для Windows и имя программы в нём.
+pub const ASSET: &str = "tg-ws-proxy-x86_64-pc-windows-gnu.zip";
+pub const EXE: &str = "tg-ws-proxy.exe";
+
+/// Откуда берётся архив: только релизы valnesfjord/tg-ws-proxy-rs.
+pub fn asset_url(tag: &str) -> String {
+    format!("https://github.com/valnesfjord/tg-ws-proxy-rs/releases/download/{tag}/{ASSET}")
+}
+
+/// Релиз прокси, который можно поставить: версия, ссылка на архив и его SHA-256 от GitHub.
+///
+/// `digest` GitHub считает сам при загрузке файла: он защищает от порчи по дороге, но не
+/// от того, кто выложил релиз, — доверие здесь к сопровождающему tg-ws-proxy-rs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    pub zip_url: String,
+    pub sha256: String,
+}
+
+/// Ответ GitHub о релизе прокси не подошёл для обновления.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ReleaseError {
+    #[error(
+        "{}",
+        crate::i18n::tr("ответ GitHub не разобран", "couldn't read the GitHub response")
+    )]
+    Json,
+    #[error(
+        "{}",
+        crate::i18n::tr(
+            "последний релиз не стабильный или с непонятной версией",
+            "the latest release isn't stable or has an unrecognized version",
+        )
+    )]
+    Version,
+    #[error(
+        "{}",
+        crate::i18n::tr(
+            "в релизе нет архива для Windows",
+            "the release has no Windows archive"
+        )
+    )]
+    NoZip,
+    #[error(
+        "{}",
+        crate::i18n::tr(
+            "у архива нет SHA-256 от GitHub",
+            "the archive has no SHA-256 from GitHub"
+        )
+    )]
+    NoHash,
+}
+
+#[derive(Deserialize)]
+struct RawAsset {
+    name: String,
+    browser_download_url: String,
+    digest: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawRelease {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<RawAsset>,
+}
+
+/// Версия стабильного релиза из тега (`v2.7.2` → `2.7.2`); иначе `None`.
+fn stable_version(raw: &RawRelease) -> Option<String> {
+    let version = raw.tag_name.strip_prefix('v').unwrap_or(&raw.tag_name);
+    (!raw.draft && !raw.prerelease && crate::zapret::valid_version(version))
+        .then(|| version.to_owned())
+}
+
+/// Релиз для обновления по ответу `releases/latest`: стабильный, архив [`ASSET`] ровно по
+/// адресу [`asset_url`] этого тега, SHA-256 — из `digest`.
+pub fn parse_release(json: &[u8]) -> Result<Release, ReleaseError> {
+    let raw: RawRelease = serde_json::from_slice(json).map_err(|_| ReleaseError::Json)?;
+    let version = stable_version(&raw).ok_or(ReleaseError::Version)?;
+    let expected = asset_url(&raw.tag_name);
+    let asset = raw
+        .assets
+        .into_iter()
+        .find(|a| a.name == ASSET && a.browser_download_url == expected)
+        .ok_or(ReleaseError::NoZip)?;
+    let sha256 = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or(ReleaseError::NoHash)?
+        .to_ascii_lowercase();
+    Ok(Release {
+        version,
+        zip_url: expected,
+        sha256,
+    })
+}
+
+/// Программа сообщила ту версию, что в релизе: `tg-ws-proxy 2.7.2` на `--version`.
+pub fn version_output_matches(output: &str, version: &str) -> bool {
+    let mut words = output.split_whitespace();
+    words
+        .next()
+        .is_some_and(|name| name.starts_with("tg-ws-proxy"))
+        && words.next() == Some(version)
+        && words.next().is_none()
+}
+
+/// Флаги, без которых KVT не запустит прокси как надо (`127.0.0.1`, свой журнал,
+/// прямой путь к DC): все, что передаёт [`args`], и переменная с секретом.
+pub fn required_flags() -> Vec<String> {
+    args(&["example.co.uk".to_owned()], "x.log")
+        .into_iter()
+        .filter(|a| a.starts_with("--"))
+        .chain(std::iter::once(SECRET_ENV.to_owned()))
+        .collect()
+}
+
+/// Новая версия понимает всё, что ей передаст KVT: каждый флаг из [`required_flags`]
+/// есть в её `--help` отдельным словом. Иначе она не запустится или запустится не так
+/// (например, без `--host` — на всех адресах).
+pub fn help_supports_args(help: &str) -> bool {
+    let words: std::collections::HashSet<&str> = help
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']' | '=' | '<'))
+        .collect();
+    required_flags().iter().all(|f| words.contains(f.as_str()))
+}
 
 /// Версия из ответа GitHub (`v2.7.2` → `2.7.2`). Предварительный релиз, черновик и тег не
 /// из чисел и точек — `None`: чужой текст до окна не доходит.
 pub fn parse_release_version(json: &[u8]) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Raw {
-        tag_name: String,
-        #[serde(default)]
-        draft: bool,
-        #[serde(default)]
-        prerelease: bool,
-    }
-    let raw: Raw = serde_json::from_slice(json).ok()?;
-    let version = raw.tag_name.strip_prefix('v').unwrap_or(&raw.tag_name);
-    (!raw.draft && !raw.prerelease && crate::zapret::valid_version(version))
-        .then(|| version.to_owned())
+    stable_version(&serde_json::from_slice(json).ok()?)
 }
 
 /// Запасной список — тот же, что встроен в tg-ws-proxy-rs 2.7.2 и в оригинал.
@@ -261,6 +384,118 @@ mod tests {
         assert_eq!(v(r#"{"name":"no tag"}"#), None);
         assert_eq!(v("[]"), None);
         assert_eq!(v("<html>"), None);
+    }
+
+    fn release_json(tag: &str, name: &str, url: &str, digest: &str, extra: &str) -> String {
+        format!(
+            r#"{{"tag_name":"{tag}"{extra},"assets":[{{"name":"other.zip","browser_download_url":"https://github.com/valnesfjord/tg-ws-proxy-rs/releases/download/{tag}/other.zip","digest":"sha256:{h}"}},{{"name":"{name}","browser_download_url":"{url}","digest":"{digest}"}}]}}"#,
+            h = "0".repeat(64)
+        )
+    }
+
+    #[test]
+    fn release_for_update() {
+        let hash = "AB".repeat(32);
+        let ok = release_json(
+            "v2.8.0",
+            ASSET,
+            &asset_url("v2.8.0"),
+            &format!("sha256:{hash}"),
+            "",
+        );
+        let r = parse_release(ok.as_bytes()).unwrap();
+        assert_eq!(r.version, "2.8.0");
+        assert_eq!(
+            r.zip_url,
+            "https://github.com/valnesfjord/tg-ws-proxy-rs/releases/download/v2.8.0/tg-ws-proxy-x86_64-pc-windows-gnu.zip"
+        );
+        assert_eq!(r.sha256, "ab".repeat(32));
+        // Тег без `v` — ссылка по тому же тегу.
+        let bare = release_json(
+            "2.8.0",
+            ASSET,
+            &asset_url("2.8.0"),
+            &format!("sha256:{hash}"),
+            "",
+        );
+        assert_eq!(parse_release(bare.as_bytes()).unwrap().version, "2.8.0");
+    }
+
+    #[test]
+    fn bad_releases_are_rejected() {
+        let hash = format!("sha256:{}", "a".repeat(64));
+        let p = |tag: &str, name: &str, url: &str, digest: &str, extra: &str| {
+            parse_release(release_json(tag, name, url, digest, extra).as_bytes())
+        };
+        let url = asset_url("v2.8.0");
+        // Чужой репозиторий, другой тег в ссылке, другой файл, http.
+        for bad in [
+            "https://github.com/evil/tg-ws-proxy-rs/releases/download/v2.8.0/tg-ws-proxy-x86_64-pc-windows-gnu.zip",
+            &asset_url("v2.7.0"),
+            "https://github.com/valnesfjord/tg-ws-proxy-rs/releases/download/v2.8.0/../../x.zip",
+            "http://github.com/valnesfjord/tg-ws-proxy-rs/releases/download/v2.8.0/tg-ws-proxy-x86_64-pc-windows-gnu.zip",
+        ] {
+            assert_eq!(p("v2.8.0", ASSET, bad, &hash, ""), Err(ReleaseError::NoZip));
+        }
+        assert_eq!(
+            p(
+                "v2.8.0",
+                "tg-ws-proxy-x86_64-unknown-linux-musl.zip",
+                &url,
+                &hash,
+                ""
+            ),
+            Err(ReleaseError::NoZip)
+        );
+        // Хэша нет, он не SHA-256 или не той длины.
+        for digest in [
+            "",
+            "sha512:00",
+            &format!("sha256:{}", "a".repeat(63)),
+            &format!("sha256:{}", "z".repeat(64)),
+        ] {
+            assert_eq!(
+                p("v2.8.0", ASSET, &url, digest, ""),
+                Err(ReleaseError::NoHash)
+            );
+        }
+        // Предварительный релиз, черновик, тег не из чисел.
+        assert_eq!(
+            p("v2.8.0", ASSET, &url, &hash, r#","prerelease":true"#),
+            Err(ReleaseError::Version)
+        );
+        assert_eq!(
+            p("v2.8.0", ASSET, &url, &hash, r#","draft":true"#),
+            Err(ReleaseError::Version)
+        );
+        assert_eq!(
+            p("v2.8.0-rc1", ASSET, &asset_url("v2.8.0-rc1"), &hash, ""),
+            Err(ReleaseError::Version)
+        );
+        assert_eq!(parse_release(b"<html>"), Err(ReleaseError::Json));
+        assert_eq!(parse_release(b"[]"), Err(ReleaseError::Json));
+    }
+
+    #[test]
+    fn new_binary_is_checked_before_use() {
+        assert!(version_output_matches("tg-ws-proxy 2.8.0\n", "2.8.0"));
+        assert!(version_output_matches("tg-ws-proxy-rs 2.8.0", "2.8.0"));
+        assert!(!version_output_matches("tg-ws-proxy 2.7.2", "2.8.0"));
+        assert!(!version_output_matches("evil 2.8.0", "2.8.0"));
+        assert!(!version_output_matches("tg-ws-proxy 2.8.0 extra", "2.8.0"));
+        assert!(!version_output_matches("", "2.8.0"));
+
+        // Справка 2.7.2 (сокращённо): все флаги KVT и TG_SECRET на месте.
+        let help = "Options:\n      --port <PORT>\n          [env: TG_PORT=]\n      --host <HOST>\n      --secret <SECRETS>\n          [env: TG_SECRET=]\n      --dc-ip <DC:IP>\n      --log-file <PATH>\n      --cf-domain <DOMAIN>\n      --ws-connect-timeout <WS_CONNECT_TIMEOUT>\n      --no-outbound-proxy\n";
+        assert!(help_supports_args(help));
+        // Пропал `--host` — прокси слушал бы все адреса: не ставим.
+        assert!(!help_supports_args(&help.replace("--host <HOST>", "")));
+        // `--host` только как часть другого флага не считается.
+        assert!(!help_supports_args(
+            &help.replace("--host <HOST>", "--hosts <HOST>")
+        ));
+        assert!(!help_supports_args(&help.replace("TG_SECRET", "TG_KEY")));
+        assert!(required_flags().contains(&"--host".to_owned()));
     }
 
     #[test]

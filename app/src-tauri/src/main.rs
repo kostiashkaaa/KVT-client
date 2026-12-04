@@ -198,6 +198,8 @@ fn main() {
             tgproxy::tg_proxy_link,
             tgproxy::tg_proxy_latest,
             tgproxy::tg_proxy_refresh_domains,
+            tgproxy::tg_proxy_update,
+            tgproxy::tg_proxy_reset,
             zapret::zapret_conflicts,
             zapret::zapret_stop_conflicts,
             zapret::zapret_autoselect,
