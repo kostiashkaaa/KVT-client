@@ -73,10 +73,10 @@
 
 /* Mica (Windows 11): окно прозрачное, под ним материал системы, а подложка окна и
    панели ему не мешает. Флаг ставит Rust (mica.rs) только там, где материал есть;
-   карточки (--surface) остаются плотными. Скрытая тема «Пикми» рисует свой фон, при
+   карточки (--surface) остаются плотными. Темы «Пикми» и «Блоки» рисуют свой фон, при
    высокой контрастности материала нет — там цвета системные. */
 @media not (forced-colors: active) {
-  :root[data-mica]:not([data-theme="pickme"]) {
+  :root[data-mica]:not([data-theme="pickme"], [data-theme="blocks"]) {
     --window: transparent;
     --rail: transparent;
     --panel: transparent;

@@ -4,14 +4,17 @@
   import type { Mode } from "../lib/api";
   import { modeHint } from "../lib/statusView";
   import { act, panel } from "./store.svelte";
+  import { blocks } from "../lib/theme.svelte";
+  import PixelIcon, { type PixelIconName } from "../lib/blocks/PixelIcon.svelte";
 
   const view = $derived(panel.view);
   const mode = $derived(view?.mode ?? "vpn");
   const telegram = $derived(view?.telegram ?? false);
-  const modes: { id: Mode; label: string; icon: IconName }[] = $derived([
-    { id: "vpn", label: "VPN", icon: "shield" },
-    { id: "hybrid", label: t("Гибрид", "Hybrid"), icon: "route" },
-    { id: "zapret", label: "Zapret", icon: "bolt" },
+  // pixel — значок режима в теме «Блоки».
+  const modes: { id: Mode; label: string; icon: IconName; pixel: PixelIconName }[] = $derived([
+    { id: "vpn", label: "VPN", icon: "shield", pixel: "shield" },
+    { id: "hybrid", label: t("Гибрид", "Hybrid"), icon: "route", pixel: "hybrid" },
+    { id: "zapret", label: "Zapret", icon: "bolt", pixel: "wall" },
   ]);
 </script>
 
@@ -27,7 +30,7 @@
       disabled={panel.acting !== null}
       onclick={() => mode !== m.id && void act(`mode:${m.id}`)}
     >
-      <Icon name={m.icon} size={20} />
+      {#if blocks()}<PixelIcon name={m.pixel} />{:else}<Icon name={m.icon} size={20} />{/if}
       <span>{m.label}</span>
     </button>
   {/each}
@@ -35,7 +38,7 @@
 
 {#if view && mode !== "vpn"}
   <div class="zapret appear">
-    <span class="z-icon" aria-hidden="true"><Icon name="bolt" size={16} /></span>
+    <span class="z-icon" aria-hidden="true">{#if blocks()}<PixelIcon name="wall" scale={1.6} />{:else}<Icon name="bolt" size={16} />{/if}</span>
     <span class="z-text">
       {view.zapret.pickedFor
         ? t(`Zapret подобран для сети «${view.zapret.pickedFor}»`, `Zapret picked for “${view.zapret.pickedFor}”`)

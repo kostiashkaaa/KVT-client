@@ -18,7 +18,8 @@
   import ZapretCard from "./lib/ZapretCard.svelte";
   import ZapretPage from "./lib/ZapretPage.svelte";
   import PickmeSky from "./lib/PickmeSky.svelte";
-  import { theme } from "./lib/theme.svelte";
+  import Achievement from "./lib/blocks/Achievement.svelte";
+  import { blocks, theme } from "./lib/theme.svelte";
   import { startAutoselect } from "./lib/zapretStore.svelte";
   import AddOverlay from "./lib/AddOverlay.svelte";
   import { watchEventNotices, watchStartupNotices } from "./lib/appNotices.svelte";
@@ -225,6 +226,8 @@
 
 {#if theme.pickme}
   <PickmeSky />
+{:else if blocks()}
+  <Achievement />
 {/if}
 
 <div class="shell">

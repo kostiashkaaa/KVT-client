@@ -2,6 +2,7 @@
   import { t } from "../lib/i18n";
   import { stateText, viaHint, viaLabel } from "../lib/services/format";
   import { panel } from "./store.svelte";
+  import RouteIcon from "../lib/blocks/RouteIcon.svelte";
 
   const tiles = $derived(panel.services?.tiles ?? []);
   /** Итога нет (ещё ничего не проверяли) — ряда нет: панель сама к сайтам не ходит. */
@@ -14,7 +15,7 @@
     {#each tiles as tile (tile.id)}
       <li class="svc {tile.state}" title={viaHint(tile.name, tile.via)}>
         <span class="dot" aria-hidden="true"></span><span class="name">{tile.name}</span>
-        <span class="route">{viaLabel(tile.via)}</span>
+        <span class="route"><RouteIcon via={tile.via} />{viaLabel(tile.via)}</span>
         <span class="sr">{stateText(tile.state)}</span>
       </li>
     {/each}

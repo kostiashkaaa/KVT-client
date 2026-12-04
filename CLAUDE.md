@@ -107,6 +107,8 @@ kill switch. Rust (Tauri 2) + Svelte 5. Сборка, запуск службы,
 - Версия живёт в трёх местах (+ `app/package-lock.json`): `Cargo.toml` (workspace),
   `app/package.json`, `app/src-tauri/tauri.conf.json`; `release.yml` сверяет тег с `tauri.conf.json`. Плюс
   раздел в `CHANGELOG.md`.
+- `i18nRules.test.ts` сверяет имена без областей видимости: `.push()`/`pick()` в коде до `setLang`
+  (`applyTheme` → `lib/blocks/textures.ts`) — «вызов `t()`», если есть тёзка с текстом. Сменить имя.
 - PowerShell портит UTF-8 без BOM: `Get-Content` читает кириллицу как CP1251, и запись
   назад (`WriteAllLines` и подобное) оставляет двойную кодировку. Правки файлов — только
   инструментами редактирования, PowerShell — для команд сборки.

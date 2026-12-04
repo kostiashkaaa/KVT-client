@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "../i18n";
   import Icon from "../Icon.svelte";
+  import RouteIcon from "../blocks/RouteIcon.svelte";
   import type { Mode } from "../api";
   import { caption, isLastShown, stateText, toggledPick, viaHint, viaLabel } from "./format";
   import { checkNow, checkOnOpen, listenServices, pickServices, reload, services } from "./store.svelte";
@@ -92,7 +93,7 @@
         <li class="svc {tile.state}" title={viaHint(tile.name, tile.via)}>
           <span class="dot" aria-hidden="true"></span>
           <span class="name">{tile.name}</span>
-          <span class="via">{viaLabel(tile.via)}</span>
+          <span class="via"><RouteIcon via={tile.via} />{viaLabel(tile.via)}</span>
           <span class="note">
             {#if tile.state === "slow" || tile.state === "down"}{tile.detail}{:else}{stateText(tile.state)}{/if}
           </span>

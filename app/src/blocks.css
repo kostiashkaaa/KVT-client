@@ -1,0 +1,466 @@
+/* Тема «Блоки»: спокойная пиксельная, днём светлая, ночью тёмная — по Windows.
+   Цвета — те же токены, что в app.css, поэтому все экраны перекрашиваются сами;
+   здесь палитра, квадратные углы, толстые рамки выбора (как у хотбара), рычаги
+   вместо переключателей, трава поверх карточки статуса и земля внизу окна.
+   Текстуры рисует blocks/textures.ts и кладёт в переменные --blk-* на <html>;
+   картинки (сфера опыта, знак, значки) — компоненты из lib/blocks. */
+
+:root[data-theme="blocks"] {
+  color-scheme: light dark;
+
+  --radius-s: 0;
+  --radius-m: 0;
+  --radius-l: 0;
+
+  --bg: light-dark(#f3ede1, #222327);
+  --surface: light-dark(#fbf8f1, #2a2b30);
+  --surface-hover: light-dark(#f4eee2, #313238);
+  --surface-pressed: light-dark(#ebe3d3, #26272b);
+  --sidebar: light-dark(#e8e0d0, #222120);
+  --window: light-dark(#f1ede4, #1b1c1f);
+  --rail: var(--sidebar);
+  --panel: var(--surface);
+  --stroke: light-dark(#d6cbb6, #3c3d44);
+  --stroke-strong: light-dark(#a8977c, #5a5c64);
+  --text: light-dark(#2a2118, #f2f2f2);
+  --text-2: light-dark(#5a4836, #c3c4c9);
+  --text-3: light-dark(#7a6650, #8f9198);
+
+  --accent: light-dark(#13838b, #46d6ce);
+  --accent-hover: light-dark(#0f737a, #63e0d9);
+  --accent-text: light-dark(#ffffff, #052a28);
+  --accent-subtle: light-dark(#dcefee, #1d3b3a);
+
+  --ok: light-dark(#237a2e, #4ade80);
+  --ok-subtle: light-dark(#e0f0da, #1f3a26);
+  --warn: light-dark(#8f6200, #ffcc3d);
+  --warn-subtle: light-dark(#f7ebc8, #3d3418);
+  --danger: light-dark(#b3261e, #ff5a4e);
+  --danger-subtle: light-dark(#f8dcd8, #45201d);
+
+  --shadow-card: none;
+  /* Рамка выбора: толстая, цвета текста — как выделенная ячейка хотбара. */
+  --blk-frame: 3px solid var(--text);
+  --blk-edge: var(--blk-edge-day);
+  --blk-ground: var(--blk-ground-day);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="blocks"] {
+    --blk-edge: var(--blk-edge-night);
+    --blk-ground: var(--blk-ground-night);
+  }
+}
+
+/* ---------- Основа: заголовки, карточки, кнопки, поля ---------- */
+
+/* Пиксельный шрифт — только в заголовке страницы и тосте достижения (main.ts грузит
+   его подмножества); всё остальное — Segoe UI. У шрифта одно начертание, поэтому
+   без жирности, а размер меньше: буквы в нём широкие. */
+:root[data-theme="blocks"] {
+  --blk-pixel: "Press Start 2P", var(--font-display);
+}
+
+:root[data-theme="blocks"] h1 {
+  font-family: var(--blk-pixel);
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-shadow: 2px 2px 0 var(--stroke);
+}
+
+/* Срезанные углы: угловой пиксель рамки вырезан, как у блока. Всплывающих меню
+   внутри карточек нет — обрезать нечего. */
+:root[data-theme="blocks"] .card {
+  border-width: 2px;
+  clip-path: polygon(
+    0 2px,
+    2px 2px,
+    2px 0,
+    calc(100% - 2px) 0,
+    calc(100% - 2px) 2px,
+    100% 2px,
+    100% calc(100% - 2px),
+    calc(100% - 2px) calc(100% - 2px),
+    calc(100% - 2px) 100%,
+    2px 100%,
+    2px calc(100% - 2px),
+    0 calc(100% - 2px)
+  );
+}
+
+:root[data-theme="blocks"] .btn {
+  border-width: 2px;
+  background: var(--bg);
+  box-shadow: inset 0 -2px 0 var(--stroke);
+  font-weight: 600;
+}
+
+:root[data-theme="blocks"] .btn:active:not(:disabled) {
+  box-shadow: inset 0 2px 0 var(--stroke);
+}
+
+:root[data-theme="blocks"] .btn-primary {
+  border-color: color-mix(in srgb, var(--accent) 65%, #000);
+  background: var(--accent);
+  box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.25);
+}
+
+:root[data-theme="blocks"] .btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+:root[data-theme="blocks"] .btn:focus-visible {
+  box-shadow: var(--focus);
+}
+
+:root[data-theme="blocks"] select {
+  border-width: 2px;
+  background: var(--bg);
+}
+
+/* Квадратные радиокнопки: рамка, внутри — квадрат акцента. */
+:root[data-theme="blocks"] input[type="radio"] {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--text-3);
+  background: var(--bg);
+}
+
+:root[data-theme="blocks"] input[type="radio"]:checked {
+  border-color: var(--text);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--bg);
+}
+
+/* Квадратные точки-значки (новая версия, вкладки, сервисы) и «пилюли» мини-панели. */
+:root[data-theme="blocks"] :is(.dot, .badge) {
+  border-radius: 0;
+}
+
+:root[data-theme="blocks"] :is(.chip, .svc) {
+  border-width: 2px;
+  border-radius: 0;
+}
+
+/* ---------- Выбор: толстая рамка, как у ячейки хотбара ---------- */
+
+:root[data-theme="blocks"] .segmented,
+:root[data-theme="blocks"] .subtabs {
+  gap: 0;
+  border: 2px solid var(--stroke);
+  background: var(--bg);
+  box-shadow: none;
+}
+
+:root[data-theme="blocks"] .segmented :is(label, button),
+:root[data-theme="blocks"] .subtabs button {
+  border-radius: 0;
+}
+
+:root[data-theme="blocks"] .segmented :is(label.checked, button.selected),
+:root[data-theme="blocks"] .subtabs button.active {
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
+  outline: var(--blk-frame);
+  outline-offset: 1px;
+}
+
+/* Варианты с описанием («Списки» в «Маршрутизации»). */
+:root[data-theme="blocks"] .options label {
+  border-width: 2px;
+}
+
+:root[data-theme="blocks"] .options label.selected {
+  border-color: var(--stroke);
+  background: var(--surface);
+  outline: var(--blk-frame);
+  outline-offset: 1px;
+}
+
+/* Выбранный сервер: рамка внутри плитки — соседние её не перекрывают. */
+:root[data-theme="blocks"] button.row {
+  box-shadow: inset 0 0 0 2px var(--stroke);
+}
+
+:root[data-theme="blocks"] button.row.selected {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 3px var(--text);
+}
+
+:root[data-theme="blocks"] button.row:focus-visible {
+  box-shadow: var(--focus);
+}
+
+/* Режимы на карточке статуса — хотбар: значок над подписью, выбранный в рамке. */
+:root[data-theme="blocks"] .status .modes {
+  --w: 84px;
+  padding: 3px;
+  border: 2px solid var(--stroke);
+  background: var(--bg);
+}
+
+:root[data-theme="blocks"] .status .modes button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 48px;
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:root[data-theme="blocks"] .status .modes button.selected {
+  color: var(--text);
+}
+
+:root[data-theme="blocks"] .status .thumb {
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow: none;
+  outline: var(--blk-frame);
+  outline-offset: 2px;
+}
+
+@container (max-width: 520px) {
+  :root[data-theme="blocks"] .status .thumb {
+    width: calc((100% - 6px) / 3);
+  }
+}
+
+/* Плитки режимов в мини-панели. */
+:root[data-theme="blocks"] .tiles .tile {
+  border: 2px solid var(--stroke);
+  background: var(--bg);
+  font-weight: 600;
+}
+
+:root[data-theme="blocks"] .tiles .tile.selected {
+  border-color: var(--stroke);
+  background: var(--surface);
+  color: var(--text);
+  outline: var(--blk-frame);
+  outline-offset: 1px;
+}
+
+/* ---------- Состояние: сфера опыта и маленький блок ---------- */
+
+/* Круглую кнопку заменяет сфера опыта (XpOrb): у самой кнопки нет ни фона, ни кольца. */
+:root[data-theme="blocks"] .power {
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme="blocks"] .power:focus-visible {
+  box-shadow: var(--focus) !important;
+}
+
+/* Точка у заголовка — маленький блок: земля, сверху трава (подключено), песок
+   (подключение, нет данных) или красный камень (ошибка). */
+:root[data-theme="blocks"] .state .dot {
+  --blk-top: #8a5a36;
+  --blk-dirt: #6e4527;
+  width: 12px;
+  height: 12px;
+  border-radius: 0;
+  background: linear-gradient(var(--blk-top) 0 4px, var(--blk-dirt) 4px);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+}
+
+:root[data-theme="blocks"] .state .dot.on {
+  --blk-top: #5fae3a;
+  --blk-dirt: #8a5a36;
+}
+
+:root[data-theme="blocks"] .state .dot:is(.pending, .warn) {
+  --blk-top: #e3b341;
+  --blk-dirt: #8a5a36;
+}
+
+:root[data-theme="blocks"] .state .dot.error {
+  --blk-top: #e0533f;
+  --blk-dirt: #8e2a20;
+}
+
+/* ---------- Полоски опыта вместо тонких полос прогресса ---------- */
+
+:root[data-theme="blocks"] .bar[role="progressbar"] {
+  position: relative;
+  height: 10px;
+  border: 2px solid var(--stroke);
+  background: var(--bg);
+}
+
+:root[data-theme="blocks"] .bar[role="progressbar"] > span {
+  border-radius: 0;
+}
+
+:root[data-theme="blocks"] .bar[role="progressbar"]:not(.warn):not(.danger) > span {
+  background: linear-gradient(#a8ff5a, #5bc21e 60%, #3a8f12);
+}
+
+/* Остаток трафика в мини-панели. */
+:root[data-theme="blocks"] .usage .meter {
+  height: 8px;
+  border: 2px solid var(--stroke);
+  border-radius: 0;
+  background: var(--bg);
+}
+
+:root[data-theme="blocks"] .usage .meter > span {
+  background: linear-gradient(#a8ff5a, #5bc21e 60%, #3a8f12);
+}
+
+/* Деления, как у полоски опыта. */
+:root[data-theme="blocks"] .bar[role="progressbar"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 18px, var(--bg) 18px 20px);
+}
+
+/* ---------- Украшения: только при обычных цветах ---------- */
+
+@media not (forced-colors: active) {
+  /* Трескающийся камень вместо кольца загрузки. */
+  :root[data-theme="blocks"] .spinner,
+  :root[data-theme="blocks"] .btn.busy::after {
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: 0;
+    background:
+      var(--blk-crack) 0 0 / 160px 16px,
+      var(--blk-stone) 0 0 / 16px 16px;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
+    image-rendering: pixelated;
+    animation: blk-crack 1.4s steps(10) infinite;
+  }
+
+  /* Рычаг вместо переключателя: ручка влево — выключено, вправо — включено. */
+  :root[data-theme="blocks"] .switch {
+    width: 36px;
+    height: 22px;
+    margin-top: -1px;
+  }
+
+  :root[data-theme="blocks"] .switch span[aria-hidden] {
+    border: 0;
+    border-radius: 0;
+    background: var(--blk-lever-off) center / 36px 22px no-repeat;
+    image-rendering: pixelated;
+  }
+
+  :root[data-theme="blocks"] .switch input:checked + span[aria-hidden] {
+    background: var(--blk-lever-on) center / 36px 22px no-repeat;
+  }
+
+  :root[data-theme="blocks"] .switch span[aria-hidden]::after {
+    display: none;
+  }
+
+  :root[data-theme="blocks"] .switch:has(input:disabled) span[aria-hidden] {
+    opacity: 0.5;
+  }
+
+  /* Трава поверх карточки статуса и мини-панели. */
+  :root[data-theme="blocks"] .card.status,
+  :root[data-theme="blocks"] #app > .panel {
+    position: relative;
+    padding-top: 26px;
+  }
+
+  :root[data-theme="blocks"] .card.status::before,
+  :root[data-theme="blocks"] #app > .panel::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 10px;
+    background: var(--blk-edge) 0 0 / 32px 10px repeat-x;
+    image-rendering: pixelated;
+    pointer-events: none;
+  }
+
+  /* Полоса земли по низу главного окна: видна в просветах между карточками. */
+  :root[data-theme="blocks"] body:has(.shell)::after {
+    content: "";
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: -1;
+    height: 14px;
+    background: var(--blk-ground) 0 0 / 32px 32px repeat-x;
+    image-rendering: pixelated;
+    pointer-events: none;
+  }
+
+  /* Пиксельная полоса прокрутки: квадратный бегунок с фаской. Свойства
+     scrollbar-* отключают ::-webkit-scrollbar, поэтому их здесь сбрасываем. */
+  :root[data-theme="blocks"],
+  :root[data-theme="blocks"] * {
+    scrollbar-color: auto !important;
+    scrollbar-width: auto !important;
+  }
+
+  :root[data-theme="blocks"] ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+    background: transparent;
+  }
+
+  :root[data-theme="blocks"] ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    background: var(--text-3) padding-box;
+    box-shadow:
+      inset 2px 2px 0 rgb(255 255 255 / 0.3),
+      inset -2px -2px 0 rgb(0 0 0 / 0.3);
+  }
+
+  :root[data-theme="blocks"] ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--text-2);
+  }
+}
+
+@keyframes blk-crack {
+  to {
+    background-position:
+      -160px 0,
+      0 0;
+  }
+}
+
+/* Без анимаций Windows: камень трескается медленнее, но не замирает — замершая
+   загрузка выглядит как зависание (см. app.css). */
+@media (prefers-reduced-motion: reduce) and (not (forced-colors: active)) {
+  :root[data-theme="blocks"] .spinner,
+  :root[data-theme="blocks"] .btn.busy::after {
+    animation: blk-crack 2.8s steps(10) infinite !important;
+  }
+}
+
+/* ---------- Боковая панель ---------- */
+
+:root[data-theme="blocks"] nav[aria-label] {
+  border-right: 2px solid var(--stroke);
+}
+
+:root[data-theme="blocks"] nav button.active {
+  box-shadow: inset 0 0 0 2px var(--stroke);
+}
+
+:root[data-theme="blocks"] nav button::before {
+  border-radius: 0;
+  width: 4px;
+}

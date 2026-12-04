@@ -1,6 +1,6 @@
 <script lang="ts">
   import { lang, t, type LangChoice } from "../i18n";
-  import { setTheme, theme, type ThemeChoice } from "../theme.svelte";
+  import { setBlocksSound, setTheme, theme, type ThemeChoice } from "../theme.svelte";
   import { choice } from "../choiceStore.svelte";
   import {
     autostartState,
@@ -38,6 +38,7 @@
     { id: "auto", label: t("Как в Windows", "Same as Windows") },
     { id: "light", label: t("Светлая", "Light") },
     { id: "dark", label: t("Тёмная", "Dark") },
+    { id: "blocks", label: t("Блоки", "Blocks") },
   ];
 
   // Язык: названия языков — на самих языках, чтобы найти свой в любом интерфейсе.
@@ -183,7 +184,7 @@
   <div class="field">
     <div class="label">
       <h2 id="theme-title">{t("Тема", "Theme")}</h2>
-      <span class="caption">{t("«Как в Windows» меняется вместе с системой.", "“Same as Windows” follows the system.")}</span>
+      <span class="caption">{t("«Как в Windows» и «Блоки» следуют за системой.", "“Same as Windows” and “Blocks” follow the system.")}</span>
     </div>
     <div class="segmented" role="radiogroup" aria-labelledby="theme-title">
       {#each themes as opt (opt.id)}
@@ -200,6 +201,24 @@
       {/each}
     </div>
   </div>
+  {#if theme.choice === "blocks" && !theme.pickme}
+    <div class="row">
+      <div>
+        <h3>{t("Звук достижения", "Advancement sound")}</h3>
+        <p class="muted">{t("Короткий перезвон, когда KVT подключился.", "A short chime when KVT connects.")}</p>
+      </div>
+      <label class="switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={theme.sound}
+          onchange={(e) => setBlocksSound(e.currentTarget.checked)}
+        />
+        <span aria-hidden="true"></span>
+        <span class="sr">{t("Звук достижения", "Advancement sound")}</span>
+      </label>
+    </div>
+  {/if}
 </section>
 
 <section class="card block">

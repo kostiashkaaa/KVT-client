@@ -16,6 +16,9 @@
     startService,
   } from "./connectionStore.svelte";
   import { selectedServer } from "./subscriptionsStore.svelte";
+  import { blocks } from "./theme.svelte";
+  import XpOrb from "./blocks/XpOrb.svelte";
+  import PixelIcon, { type PixelIconName } from "./blocks/PixelIcon.svelte";
 
   // Состояние берётся из сторов окна: выбор — `choiceStore`, подключение —
   // `connectionStore`, серверы — `subscriptionsStore`. У карточки остаётся один
@@ -91,10 +94,10 @@
   const CORE_NAMES = { xray: "Xray", "sing-box": "sing-box", "sing-box-awg": "sing-box (AmneziaWG)" } as const;
   const coreName = $derived(status?.state === "connected" ? CORE_NAMES[status.core] : null);
 
-  const modes: { id: Mode; label: string; hint: string }[] = $derived([
-    { id: "vpn", label: "VPN", hint: modeHint("vpn", telegram) },
-    { id: "hybrid", label: t("Гибрид", "Hybrid"), hint: modeHint("hybrid", telegram) },
-    { id: "zapret", label: "Zapret", hint: modeHint("zapret", telegram) },
+  const modes: { id: Mode; label: string; hint: string; pixel: PixelIconName }[] = $derived([
+    { id: "vpn", label: "VPN", hint: modeHint("vpn", telegram), pixel: "shield" },
+    { id: "hybrid", label: t("Гибрид", "Hybrid"), hint: modeHint("hybrid", telegram), pixel: "hybrid" },
+    { id: "zapret", label: "Zapret", hint: modeHint("zapret", telegram), pixel: "wall" },
   ]);
   const modeIndex = $derived(Math.max(0, modes.findIndex((m) => m.id === mode)));
 </script>
@@ -167,19 +170,23 @@
         title={actionLabel}
         onclick={cancelable ? cancelConnect : stops ? disconnect : connect}
       >
-        <!-- В момент подключения от кнопки расходится зелёная волна (один раз). -->
-        {#if power !== "off" && power !== "pending"}
-          <span class="wave" aria-hidden="true"></span>
+        {#if blocks()}
+          <XpOrb {power} />
+        {:else}
+          <!-- В момент подключения от кнопки расходится зелёная волна (один раз). -->
+          {#if power !== "off" && power !== "pending"}
+            <span class="wave" aria-hidden="true"></span>
+          {/if}
+          <!-- Кольцо: при подключении по нему бежит дуга. -->
+          <svg class="ring" viewBox="0 0 80 80" aria-hidden="true">
+            <circle class="track" cx="40" cy="40" r="38" />
+            <circle class="arc" cx="40" cy="40" r="38" pathLength="100" />
+          </svg>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3.5v8" />
+            <path d="M7.1 6.6a7.5 7.5 0 1 0 9.8 0" />
+          </svg>
         {/if}
-        <!-- Кольцо: при подключении по нему бежит дуга. -->
-        <svg class="ring" viewBox="0 0 80 80" aria-hidden="true">
-          <circle class="track" cx="40" cy="40" r="38" />
-          <circle class="arc" cx="40" cy="40" r="38" pathLength="100" />
-        </svg>
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3.5v8" />
-          <path d="M7.1 6.6a7.5 7.5 0 1 0 9.8 0" />
-        </svg>
       </button>
       <span class="caption label">
         {#key actionLabel}<span class="appear">{actionLabel}</span>{/key}
@@ -197,6 +204,7 @@
         title={m.hint}
         onclick={() => (choice.mode = m.id)}
       >
+        {#if blocks()}<PixelIcon name={m.pixel} />{/if}
         {m.label}
       </button>
     {/each}

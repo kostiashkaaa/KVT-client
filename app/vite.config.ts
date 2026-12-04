@@ -17,6 +17,7 @@ export default defineConfig({
     target: "es2022",
     sourcemap: false,
     // Флаги — отдельными файлами: в коде только адреса, картинка грузится, когда видна.
-    assetsInlineLimit: (file) => (file.includes("flag-icons") ? false : undefined),
+    // Шрифт темы «Блоки» — тоже: CSP окна не пускает шрифты из data:.
+    assetsInlineLimit: (file) => (file.includes("flag-icons") || file.includes("@fontsource") ? false : undefined),
   },
 });

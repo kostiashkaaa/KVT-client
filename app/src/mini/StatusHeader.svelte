@@ -3,6 +3,8 @@
   import { formatBytes, formatElapsed, panelOpen, strategyTitle } from "../lib/api";
   import type { StatusView } from "../lib/statusView";
   import { act, panel, startServiceNow } from "./store.svelte";
+  import { blocks } from "../lib/theme.svelte";
+  import XpOrb from "../lib/blocks/XpOrb.svelte";
 
   let { sv, down }: { sv: StatusView; down: boolean } = $props();
 
@@ -97,14 +99,18 @@
       disabled={!stops && !cancelable && !canConnect}
       onclick={() => void act("toggle")}
     >
-      <svg class="ring" viewBox="0 0 48 48" aria-hidden="true">
-        <circle class="track" cx="24" cy="24" r="22.5" />
-        <circle class="arc" cx="24" cy="24" r="22.5" pathLength="100" />
-      </svg>
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M12 3.5v8" />
-        <path d="M7.1 6.6a7.5 7.5 0 1 0 9.8 0" />
-      </svg>
+      {#if blocks()}
+        <XpOrb {power} scale={3} />
+      {:else}
+        <svg class="ring" viewBox="0 0 48 48" aria-hidden="true">
+          <circle class="track" cx="24" cy="24" r="22.5" />
+          <circle class="arc" cx="24" cy="24" r="22.5" pathLength="100" />
+        </svg>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3.5v8" />
+          <path d="M7.1 6.6a7.5 7.5 0 1 0 9.8 0" />
+        </svg>
+      {/if}
     </button>
   {/if}
 </header>
