@@ -33,6 +33,6 @@ mod tests;
 mod update;
 
 pub use bundle::{info, strategies};
-pub use launch::{server_addresses, start, ServerAddresses, Winws};
+pub use launch::{server_addresses, settle, start, ServerAddresses, Winws};
 pub use system::{conflicts, remove_driver_if_unused, stop_conflicts};
 pub use update::{blocking, fetch_update, install_update, interrupted, repair, Prepared};

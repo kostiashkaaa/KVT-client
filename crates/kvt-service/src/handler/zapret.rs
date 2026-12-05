@@ -54,6 +54,9 @@ pub async fn install_zapret(
 ) -> Response {
     let paths = state.supervisor.paths().clone();
     state.supervisor.stop().await;
+    // Файлы комплекта (cygwin1.dll, WinDivert64.sys) свободны, когда winws2 вышел и
+    // драйвер выгрузился.
+    crate::zapret::settle().await;
     state.status = ServiceStatus::Disconnected;
     state.session = None;
     // Обновление останавливает сеанс, как «Отключить», — журнал ему больше не нужен.

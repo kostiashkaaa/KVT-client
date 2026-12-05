@@ -5,9 +5,10 @@ use crate::dirs::{secure_dir, Paths};
 
 use super::bundle::{active_bundle, scan_strategies, verify_code};
 use super::stage::copy_files;
+use super::system::wait_driver_released;
 use super::ZapretError;
 use super::{CREATE_NO_WINDOW, MAX_LIST};
-use crate::supervisor::{spawn_supervised, Log};
+use crate::supervisor::{spawn_supervised, Log, ProcessError};
 use crate::win::Job;
 use kvt_core::ipc::ZapretPlan;
 use kvt_core::zapret::{self, RenderContext};
@@ -15,6 +16,8 @@ use std::net::IpAddr;
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tokio::process::{Child, Command};
 
 pub struct Winws {
@@ -23,7 +26,77 @@ pub struct Winws {
     pub strategy: String,
 }
 
+/// Сколько ждать выхода winws2 после `kill`.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// После остановки своего winws2 новый ждёт, пока выгрузится драйвер, не дольше этого.
+const DRIVER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Остановка старше этого — драйвер давно выгружен или его держит другая программа.
+const RECENT_STOP: Duration = Duration::from_secs(15);
+/// Пауза перед повтором, если winws2 не открыл WinDivert.
+const RETRY_PAUSE: Duration = Duration::from_secs(1);
+
+/// Когда последний раз завершился (или был остановлен) winws2 KVT.
+///
+/// WinDivert помечен на удаление сразу после запуска и выгружается, когда закрыт
+/// последний handle, — асинхронно. Новый winws2, запущенный в это время, получает
+/// «windivert: error opening filter» (FWP_E_IN_USE). Отметку ставит `Drop`: так её не
+/// пропустит ни один путь остановки, включая падение самого winws2.
+static LAST_STOP: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(super) fn mark_stopped() {
+    if let Ok(mut last) = LAST_STOP.lock() {
+        *last = Some(Instant::now());
+    }
+}
+
+fn stopped_recently() -> bool {
+    LAST_STOP
+        .lock()
+        .ok()
+        .and_then(|last| *last)
+        .is_some_and(|t| t.elapsed() < RECENT_STOP)
+}
+
+/// Если winws2 KVT недавно остановлен — дождаться, пока выгрузится драйвер: до этого
+/// новый winws2 не откроет WinDivert, а `WinDivert64.sys` комплекта занят.
+pub async fn settle() {
+    if stopped_recently() {
+        wait_driver_released(DRIVER_TIMEOUT).await;
+    }
+}
+
+/// winws2 не открыл WinDivert: строка из его вывода (FormatMessage по-английски).
+pub(super) fn windivert_busy(last: &str) -> bool {
+    last.contains("windivert: error opening filter")
+}
+
+/// STATUS_DLL_INIT_FAILED: код выхода, когда не инициализировалась DLL (у winws2 —
+/// cygwin1.dll). `status` — `ExitStatus` текстом: `exit code: 0xc0000142`.
+pub(super) fn dll_init_failed(status: &str) -> bool {
+    status.to_ascii_lowercase().contains("0xc0000142")
+}
+
+impl Drop for Winws {
+    fn drop(&mut self) {
+        mark_stopped();
+    }
+}
+
 impl Winws {
+    /// Завершает winws2 и ждёт выхода процесса: его handle WinDivert закрыт, когда
+    /// `stop` вернулся (или вышел таймаут — тогда добьёт `Job`).
+    pub async fn stop(mut self) {
+        let started = Instant::now();
+        let _ = self.child.start_kill();
+        match tokio::time::timeout(EXIT_TIMEOUT, self.child.wait()).await {
+            Ok(_) => tracing::info!(
+                ms = started.elapsed().as_millis() as u64,
+                "zapret: winws2 завершился"
+            ),
+            Err(_) => tracing::warn!("zapret: winws2 не завершился за 5 с"),
+        }
+    }
+
     pub fn exited(&mut self) -> Option<String> {
         match self.child.try_wait() {
             Ok(Some(status)) => Some(kvt_core::trf!(
@@ -163,10 +236,32 @@ pub async fn start(
             interface,
         },
     );
-    // Рабочий каталог — `bin`: оттуда blobs.lua читает фейки.
-    let mut cmd = Command::new(bin.join("winws2.exe"));
-    cmd.args(&args).current_dir(&bin);
-    let (child, job) = spawn_supervised(cmd, log, "zapret", None, || false).await?;
+    settle().await;
+    let spawn = || {
+        // Рабочий каталог — `bin`: оттуда blobs.lua читает фейки.
+        let mut cmd = Command::new(bin.join("winws2.exe"));
+        cmd.args(&args).current_dir(&bin);
+        spawn_supervised(cmd, log, "zapret", None, || false)
+    };
+    let (child, job) = match spawn().await {
+        // Драйвер мог выгружаться после чужого winws2 или неудачной попытки: ещё раз,
+        // когда выгрузится. Один повтор — если WinDivert держит другая программа
+        // (например, античит игры), ошибка не пройдёт от ожидания.
+        Err(ProcessError::ExitedEarly { last, .. }) if windivert_busy(&last) => {
+            tracing::warn!("zapret: WinDivert занят, повтор после выгрузки драйвера");
+            wait_driver_released(DRIVER_TIMEOUT).await;
+            tokio::time::sleep(RETRY_PAUSE).await;
+            spawn().await?
+        }
+        // cygwin1.dll изредка не инициализируется (адрес, который ей нужен, занят) —
+        // процесс умирает без вывода. Следующий запуск получает другую раскладку.
+        Err(ProcessError::ExitedEarly { status, .. }) if dll_init_failed(&status) => {
+            tracing::warn!(%status, "zapret: winws2 не запустился (cygwin), повтор");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            spawn().await?
+        }
+        other => other?,
+    };
     tracing::info!(strategy = %strategy.id, ?interface, youtube_ws = ?plan.youtube_ws, "zapret запущен");
     Ok(Winws {
         child,

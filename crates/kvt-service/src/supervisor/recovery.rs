@@ -76,7 +76,7 @@ impl Supervisor {
         if let Some(mut running) = self.running.take() {
             let _ = running.child.kill().await;
         }
-        self.set_zapret(None);
+        self.stop_zapret().await;
     }
 
     /// Если ядро или zapret завершились сами — причина (последние строки лога).

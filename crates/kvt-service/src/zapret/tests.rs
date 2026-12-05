@@ -22,6 +22,32 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 #[test]
+fn windivert_busy_only_on_open_error() {
+    use super::launch::windivert_busy;
+    // Строка из отчёта пользователя (KVT 1.0.1, смена стратегии).
+    assert!(windivert_busy(
+        "loading plain text list | Loaded 13 ip/subnets from /cygdrive/c/ProgramData/KVT/zapret/ipset-exclude.txt | windivert: error opening filter: The object is referenced by other objects so cannot be deleted."
+    ));
+    assert!(!windivert_busy("lua: cannot open zapret-lib.lua"));
+    assert!(!windivert_busy(""));
+}
+
+#[test]
+fn dll_init_failure_is_recognized() {
+    use super::launch::dll_init_failed;
+    // Так `ExitStatus` выводит STATUS_DLL_INIT_FAILED.
+    let status = format!(
+        "{}",
+        <std::process::ExitStatus as std::os::windows::process::ExitStatusExt>::from_raw(
+            0xC000_0142
+        )
+    );
+    assert!(dll_init_failed(&status), "{status}");
+    assert!(!dll_init_failed("exit code: 10"));
+    assert!(!dll_init_failed("exit code: 1"));
+}
+
+#[test]
 fn separator_is_added_once() {
     assert_eq!(with_separator(Path::new(r"C:\KVT\bin")), r"C:\KVT\bin\");
     assert_eq!(with_separator(Path::new(r"C:\KVT\bin\")), r"C:\KVT\bin\");

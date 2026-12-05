@@ -109,6 +109,9 @@ kill switch. Rust (Tauri 2) + Svelte 5. Сборка, запуск службы,
   раздел в `CHANGELOG.md`.
 - `i18nRules.test.ts` сверяет имена без областей видимости: `.push()`/`pick()` в коде до `setLang`
   (`applyTheme` → `lib/blocks/textures.ts`) — «вызов `t()`», если есть тёзка с текстом. Сменить имя.
+- WinDivert помечен на удаление и выгружается асинхронно после последнего handle: winws2,
+  запущенный сразу за прежним, падает с «error opening filter» (FWP_E_IN_USE). Остановка —
+  `Winws::stop`, запуск ждёт выгрузки (`zapret/launch.rs`); в журнале System — LOAD/UNLOAD.
 - PowerShell портит UTF-8 без BOM: `Get-Content` читает кириллицу как CP1251, и запись
   назад (`WriteAllLines` и подобное) оставляет двойную кодировку. Правки файлов — только
   инструментами редактирования, PowerShell — для команд сборки.

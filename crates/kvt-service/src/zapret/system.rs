@@ -33,6 +33,35 @@ pub(super) fn driver_state() -> DriverState {
     }
 }
 
+/// Ждёт, пока драйвер WinDivert выгрузится после остановки winws2, но не дольше `timeout`.
+///
+/// winws2 помечает службу драйвера на удаление сразу после запуска: когда закрыт
+/// последний handle, драйвер выгружается и служба исчезает. Пока она есть, драйвер
+/// ещё не выгружен (`Stopped` тоже не годится — служба может ждать удаления). Держит
+/// драйвер другая программа — ждём до таймаута и идём дальше.
+pub(super) async fn wait_driver_released(timeout: Duration) {
+    let started = std::time::Instant::now();
+    loop {
+        let state = driver_state();
+        if matches!(state, DriverState::Missing) {
+            tracing::info!(
+                ms = started.elapsed().as_millis() as u64,
+                "zapret: драйвер WinDivert выгружен"
+            );
+            return;
+        }
+        if started.elapsed() >= timeout {
+            tracing::warn!(
+                ?state,
+                "zapret: драйвер WinDivert не выгрузился за {} с, запускаем так",
+                timeout.as_secs()
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Драйвер WinDivert ставит сам winws2 при первом запуске; удалённый — поставится заново.
 pub(super) fn remove_driver() -> Result<(), ZapretError> {
     use windows_service::service::ServiceAccess;
@@ -164,7 +193,12 @@ pub fn stop_conflicts(paths: &Paths, own_pid: Option<u32>) -> Vec<Conflict> {
     use windows_service::service::ServiceAccess;
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).ok();
-    for (conflict, pid) in conflicts(paths, own_pid) {
+    let found = conflicts(paths, own_pid);
+    if !found.is_empty() {
+        // Их WinDivert выгрузится не сразу — свой winws2 подождёт (`launch::settle`).
+        super::launch::mark_stopped();
+    }
+    for (conflict, pid) in found {
         match pid {
             None => {
                 if let Some(service) = manager

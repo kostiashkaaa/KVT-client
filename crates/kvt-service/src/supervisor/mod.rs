@@ -199,6 +199,19 @@ impl Supervisor {
         self.zapret = winws;
     }
 
+    /// Остановить winws2 и дождаться выхода: следующий запуск не должен застать его
+    /// handle WinDivert открытым. `true` — он работал.
+    async fn stop_zapret(&mut self) -> bool {
+        self.zapret_pid.store(0, Ordering::Relaxed);
+        match self.zapret.take() {
+            Some(winws) => {
+                winws.stop().await;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Запуск или переподключение. При смене сервера с kill switch прежние фильтры
     /// держатся, пока не встанут новые: интернет на это время закрыт, но мимо
     /// туннеля не уходит ни одного пакета. Подуровни WFP у сессий разные, поэтому
@@ -221,7 +234,7 @@ impl Supervisor {
         let result = self.start_inner(plan, held).await;
         if result.is_err() {
             // Ядро не поднялось — zapret без него в гибриде не нужен.
-            self.set_zapret(None);
+            self.stop_zapret().await;
         }
         if let (true, Some(previous)) = (result.is_err(), previous) {
             if self.kill_switch.is_none() {
@@ -548,8 +561,7 @@ impl Supervisor {
             let _ = running.child.kill().await;
             tracing::info!("ядро остановлено");
         }
-        if self.zapret.is_some() {
-            self.set_zapret(None);
+        if self.stop_zapret().await {
             tracing::info!("zapret остановлен");
         }
         // Правило ошибок прежнего ядра не должно переподключить то, что остановлено.
