@@ -5,10 +5,10 @@
 #   gh attestation verify KVT-x.y.z-setup.exe --repo kostiashkaaa/KVT-client
 #
 # Запуск — тегом `vX.Y.Z` или вручную (Actions → Release → Run workflow) для уже
-# существующего тега. Релиз создаётся черновиком с описанием из раздела `## X.Y.Z`
-# в CHANGELOG.md: опубликовать его — после чек-листа на чистой машине
-# (docs/RELEASE-CHECKLIST.md). Если релиз с этим тегом уже есть, файлы и описание
-# заменяются, а опубликован он или нет — не меняется.
+# существующего тега. Релиз публикуется сразу (не черновиком) с описанием из раздела
+# `## X.Y.Z` в CHANGELOG.md: чек-лист на чистой машине (docs/RELEASE-CHECKLIST.md) —
+# до тега. Если релиз с этим тегом уже есть, файлы и описание заменяются, а
+# опубликован он или нет — не меняется.
 
 name: Release
 
@@ -154,6 +154,6 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'не удалось загрузить файлы' }
             gh release edit $env:TAG --title $title --notes-file release-notes.md
           } else {
-            gh release create $env:TAG --draft --title $title --notes-file release-notes.md @files
+            gh release create $env:TAG --title $title --notes-file release-notes.md @files
           }
           if ($LASTEXITCODE -ne 0) { throw 'не удалось опубликовать релиз' }
