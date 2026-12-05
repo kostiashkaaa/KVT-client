@@ -119,6 +119,112 @@ fn every_flowseal_strategy_is_accepted() {
     assert!(!parsed.last().unwrap().recommended);
 }
 
+/// Каталог с копией списков комплекта и своими `*-user.txt`, как его готовит служба.
+fn lists_dir(bundle: &std::path::Path) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kvt-dry-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(bundle.join("lists")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "txt") {
+            std::fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let lists = zapret::user_lists(
+        &["youtube.com".to_owned(), "discord.gg".to_owned()],
+        &["example.org".to_owned()],
+        &["vpn.example.net".to_owned()],
+        &[
+            "198.51.100.7".parse().unwrap(),
+            "2001:db8::7".parse().unwrap(),
+        ],
+    )
+    .unwrap();
+    std::fs::write(dir.join("list-general-user.txt"), lists.general).unwrap();
+    std::fs::write(dir.join("list-exclude-user.txt"), lists.exclude).unwrap();
+    std::fs::write(dir.join("ipset-exclude-user.txt"), lists.ipset_exclude).unwrap();
+    dir
+}
+
+fn with_separator(p: &std::path::Path) -> String {
+    format!("{}\\", p.display())
+}
+
+/// winws2 сам проверяет готовые аргументы (`--dry-run`: разбор, списки, фильтр
+/// WinDivert; без прав администратора и без перехвата). Ловит то, что пропускает белый
+/// список: опечатку в подстановке, путь, который winws2 не открыл, режим YouTube WS
+/// или игровой фильтр, с которым не собирается фильтр.
+#[test]
+fn every_strategy_passes_winws2_dry_run() {
+    let bundle = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/zapret");
+    let exe = bundle.join("bin").join("winws2.exe");
+    if !exe.exists() {
+        eprintln!("нет комплекта zapret ({}), пропуск", bundle.display());
+        return;
+    }
+    let lists = lists_dir(&bundle);
+    let lua = with_separator(&bundle.join("lua"));
+    let lists_arg = with_separator(&lists);
+    let mut checked = 0;
+    for entry in std::fs::read_dir(bundle.join("strategies")).unwrap() {
+        let path = entry.unwrap().path();
+        let id = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let s = parse_bat(&id, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        // Каждая стратегия — в режиме по умолчанию; режимы и фильтры — на основной.
+        let mut variants = vec![(YoutubeWs::default(), GameFilter::Off, None)];
+        if id == "general" {
+            for ws in [YoutubeWs::Off, YoutubeWs::Fake, YoutubeWs::Disorder2] {
+                variants.push((ws, GameFilter::Off, None));
+            }
+            for game in [GameFilter::Tcp, GameFilter::Udp, GameFilter::All] {
+                variants.push((YoutubeWs::default(), game, None));
+            }
+            variants.push((YoutubeWs::default(), GameFilter::All, Some(1)));
+        }
+        for (ws, game, interface) in variants {
+            let args = render(
+                &s,
+                &RenderContext {
+                    lua: &lua,
+                    lists: &lists_arg,
+                    game,
+                    youtube_ws: ws,
+                    interface,
+                },
+            );
+            // В манифесте winws2 — requireAdministrator; для `--dry-run` права не нужны.
+            let run = || {
+                std::process::Command::new(&exe)
+                    .env("__COMPAT_LAYER", "RunAsInvoker")
+                    .arg("--dry-run")
+                    .args(&args)
+                    .current_dir(bundle.join("bin"))
+                    .output()
+                    .unwrap()
+            };
+            // cygwin1.dll изредка не инициализируется (0xC0000142, примерно раз на
+            // несколько сотен запусков) — служба в этом случае тоже запускает заново.
+            let mut out = run();
+            for _ in 0..3 {
+                if out.status.code() != Some(0xC000_0142_u32 as i32) {
+                    break;
+                }
+                out = run();
+            }
+            assert!(
+                out.status.success(),
+                "{id} {ws:?} {game:?} {interface:?} ({}): {}\n{}",
+                out.status,
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > zapret::PREFERRED_ORDER.len());
+    let _ = std::fs::remove_dir_all(&lists);
+}
+
 /// Скрипты Lua комплекта — те, что знает KVT.
 #[test]
 fn bundle_lua_scripts_are_known() {
