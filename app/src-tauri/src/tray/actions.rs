@@ -130,7 +130,7 @@ pub(super) async fn act(app: &AppHandle, id: &str) -> Result<(), ActionError> {
         let choice = change(app, |c| {
             c.zapret.strategy = Some(strategy.to_owned());
             if let Some(n) = &network {
-                c.zapret.by_network.remove(n);
+                c.zapret.picks_mut().remove(n);
             }
         })?;
         if running && choice.mode.as_deref() != Some("vpn") {

@@ -27,6 +27,8 @@ pub struct Tried {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PickResult {
+    /// Что проверялось: сервисы или игры.
+    pub kind: CheckKind,
     pub best: Option<String>,
     pub best_title: Option<String>,
     pub score: u32,
@@ -94,6 +96,8 @@ pub(super) async fn pick(
         .zapret
         .clone();
     let network = network_key(state);
+    let kind = choice.check_kind();
+    let max = kind.max();
     let total = strategies.len();
     let progress = |index: usize, title: String, score: Option<u32>| {
         let _ = app.emit(
@@ -103,7 +107,7 @@ pub(super) async fn pick(
                 total,
                 title,
                 score,
-                max: MAX_SCORE,
+                max,
             },
         );
     };
@@ -111,7 +115,7 @@ pub(super) async fn pick(
     // Без zapret: если всё и так открывается, подбирать нечего.
     let _ = call(Request::Disconnect).await;
     progress(0, tr("Без zapret", "Without zapret").into(), None);
-    let baseline = measure().await;
+    let baseline = measure(kind).await;
     progress(
         0,
         tr("Без zapret", "Without zapret").into(),
@@ -121,7 +125,7 @@ pub(super) async fn pick(
     let mut best: Option<(Strategy, Check)> = None;
     let mut tried = Vec::new();
     let mut cancelled = false;
-    if baseline.passed < MAX_SCORE {
+    if baseline.passed < max {
         for (i, strategy) in strategies.iter().enumerate() {
             if state.zapret_cancel.load(Ordering::SeqCst) || acted() {
                 cancelled = true;
@@ -139,14 +143,14 @@ pub(super) async fn pick(
                 });
                 continue;
             }
-            let check = measure().await;
+            let check = measure(kind).await;
             progress(i + 1, strategy.title.clone(), Some(check.passed));
             tried.push(Tried {
                 id: strategy.id.clone(),
                 title: strategy.title.clone(),
                 passed: check.passed,
             });
-            let full = check.passed == MAX_SCORE;
+            let full = check.passed == max;
             if best.as_ref().is_none_or(|(_, b)| check.better_than(b)) {
                 best = Some((strategy.clone(), check));
             }
@@ -165,8 +169,14 @@ pub(super) async fn pick(
 
     if let Some((strategy, _)) = &best {
         crate::update_choice(app, |c| {
+            // Режим мог смениться за время подбора — итог идёт туда, для чего подбирали.
             if let Some(key) = &network {
-                c.zapret.by_network.insert(key.clone(), strategy.id.clone());
+                let picks = if kind == CheckKind::Games {
+                    &mut c.zapret.games_by_network
+                } else {
+                    &mut c.zapret.by_network
+                };
+                picks.insert(key.clone(), strategy.id.clone());
             }
             c.zapret.strategy = Some(strategy.id.clone());
         })?;
@@ -199,10 +209,11 @@ pub(super) async fn pick(
     }
 
     Ok(PickResult {
+        kind,
         best_title: best.as_ref().map(|(s, _)| s.title.clone()),
         score: best.as_ref().map_or(baseline.passed, |(_, c)| c.passed),
         best: best.map(|(s, _)| s.id),
-        max: MAX_SCORE,
+        max,
         baseline: baseline.passed,
         tested: tried.len(),
         cancelled,

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "./i18n";
+  import ZapretGames from "./zapret/ZapretGames.svelte";
   import ZapretMaintenance from "./zapret/ZapretMaintenance.svelte";
   import ZapretOptions from "./zapret/ZapretOptions.svelte";
   import ZapretStatus from "./zapret/ZapretStatus.svelte";
@@ -41,7 +42,8 @@
     conn.status?.state === "zapret"
       ? { mode: "Zapret", strategy: conn.status.strategy }
       : conn.status?.state === "connected" && choice.mode === "hybrid"
-        ? { mode: t("Гибрид", "Hybrid"), strategy: strategyFor(choice.zapret, networkKey) }
+        ? // «Только для игр» в «Гибриде» не действует (`ZapretChoice::for_hybrid`).
+          { mode: t("Гибрид", "Hybrid"), strategy: strategyFor({ ...choice.zapret, gamesOnly: false }, networkKey) }
         : null,
   );
   const vpnConnected = $derived(conn.status?.state === "connected");
@@ -117,6 +119,9 @@
 
   <!-- Стратегия и автопроверка -->
   <ZapretStrategy bind:zapret={choice.zapret} {strategies} {networkKey} {networkLabel} {vpnConnected} {running} {busy} onenable={enable} />
+
+  <!-- Только для игр -->
+  <ZapretGames bind:zapret={choice.zapret} hybrid={choice.mode === "hybrid"} />
 
   <!-- Telegram -->
   <ZapretTelegram bind:zapret={choice.zapret} status={conn.status} />

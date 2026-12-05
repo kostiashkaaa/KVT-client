@@ -645,6 +645,8 @@ mod tests {
             domains: vec![],
             exclude_domains: vec![],
             ipset: false,
+            games_only: false,
+            game_hosts: vec![],
         };
         // «Отключить» уже пришло: запуск не начинается вовсе.
         let resp = handle_or_cancel(&mut st, Request::StartZapret(Box::new(plan)), async {}).await;
@@ -674,6 +676,8 @@ mod tests {
                 domains: vec![],
                 exclude_domains: vec![],
                 ipset: false,
+                games_only: false,
+                game_hosts: vec![],
             };
             let resp = handle(&mut st, Request::StartZapret(Box::new(plan))).await;
             assert!(matches!(resp, Response::Error { .. }), "{strategy}");
@@ -686,6 +690,8 @@ mod tests {
             domains: vec!["x.com\n--debug=@C:\\evil".into()],
             exclude_domains: vec![],
             ipset: false,
+            games_only: false,
+            game_hosts: vec![],
         };
         let Response::Error { message } =
             handle(&mut st, Request::StartZapret(Box::new(plan))).await
@@ -693,6 +699,46 @@ mod tests {
             panic!("ожидалась ошибка")
         };
         assert!(message.contains("домен"));
+        assert_eq!(st.status, ServiceStatus::Disconnected);
+    }
+
+    /// Свои адреса игр попадают в IP-список winws2: ни перевода строки, ни «все адреса».
+    #[tokio::test]
+    async fn bad_game_hosts_are_rejected() {
+        let mut st = state();
+        let plan = |hosts: Vec<String>| ZapretPlan {
+            strategy: "general".into(),
+            game_filter: Default::default(),
+            tcp_timestamps: false,
+            youtube_ws: Default::default(),
+            domains: vec![],
+            exclude_domains: vec![],
+            ipset: false,
+            games_only: true,
+            game_hosts: hosts,
+        };
+        for bad in [
+            "1.2.3.4\n0.0.0.0/1",
+            "0.0.0.0/0",
+            "::/0",
+            "x.com/../a",
+            r"@C:\evil",
+        ] {
+            let resp = handle(
+                &mut st,
+                Request::StartZapret(Box::new(plan(vec![bad.into()]))),
+            )
+            .await;
+            let Response::Error { message } = resp else {
+                panic!("{bad}: ожидалась ошибка")
+            };
+            assert!(message.contains("адрес игры"), "{bad}: {message}");
+        }
+        let many = vec!["1.2.3.4".to_owned(); kvt_core::zapret::MAX_GAME_HOSTS + 1];
+        assert!(matches!(
+            handle(&mut st, Request::StartZapret(Box::new(plan(many)))).await,
+            Response::Error { .. }
+        ));
         assert_eq!(st.status, ServiceStatus::Disconnected);
     }
 }

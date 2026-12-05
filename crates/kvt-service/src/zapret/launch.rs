@@ -11,7 +11,7 @@ use super::{CREATE_NO_WINDOW, MAX_LIST};
 use crate::supervisor::{spawn_supervised, Log, ProcessError};
 use crate::win::Job;
 use kvt_core::ipc::ZapretPlan;
-use kvt_core::zapret::{self, RenderContext};
+use kvt_core::zapret::{self, GameFilter, RenderContext};
 use std::net::IpAddr;
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
@@ -113,11 +113,16 @@ impl Winws {
 }
 
 /// Списки Flowseal копируются в защищённый каталог, рядом — свои `*-user.txt`.
+///
+/// `ipset-all.txt` — IP-список, по которому выбирают трафик игровой фильтр и обход по
+/// адресам: полный список Flowseal (`full`) и свои адреса игр (`extra`). Пустым он не
+/// бывает: пустой winws2 понимает как «все адреса», поэтому без них — заглушка.
 fn prepare_lists(
     paths: &Paths,
     bundle: &Path,
     lists: &zapret::UserLists,
-    ipset: bool,
+    full: bool,
+    extra: &[String],
 ) -> Result<(), ZapretError> {
     secure_dir(&paths.zapret_lists)?;
     let source = bundle.join("lists");
@@ -127,13 +132,20 @@ fn prepare_lists(
         |n| n.ends_with(".txt") && !n.ends_with("-user.txt"),
         MAX_LIST,
     )?;
-    if ipset {
+    let ipset = paths.zapret_lists.join("ipset-all.txt");
+    if full {
         // Режим Flowseal «loaded»: полный IP-список вместо заглушки.
-        std::fs::copy(
-            source.join("ipset-all.txt.backup"),
-            paths.zapret_lists.join("ipset-all.txt"),
-        )
-        .map_err(|_| ZapretError::NoFullIpset)?;
+        std::fs::copy(source.join("ipset-all.txt.backup"), &ipset)
+            .map_err(|_| ZapretError::NoFullIpset)?;
+    }
+    if !extra.is_empty() {
+        let base = if full {
+            std::fs::read_to_string(&ipset).map_err(|_| ZapretError::NoFullIpset)?
+        } else {
+            String::new()
+        };
+        std::fs::write(&ipset, with_addresses(base, extra))
+            .map_err(|e| ZapretError::List("ipset-all.txt".to_owned(), e.to_string()))?;
     }
     for (name, text) in [
         ("list-general-user.txt", &lists.general),
@@ -185,6 +197,36 @@ pub fn server_addresses(servers: &[String], resolved: &[(String, Vec<IpAddr>)]) 
     out
 }
 
+/// IP-список и свои адреса после него, по строке на адрес.
+pub(super) fn with_addresses(mut text: String, extra: &[String]) -> String {
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    for line in extra {
+        text.push_str(line);
+        text.push('\n');
+    }
+    text
+}
+
+/// Свои адреса игр строками IP-списка: IP и подсети как есть, домены — их адреса
+/// через DoH (`net::game_ips`).
+async fn game_addresses(hosts: &[String]) -> Vec<String> {
+    let (addresses, names): (Vec<&String>, Vec<&String>) =
+        hosts.iter().partition(|h| zapret::valid_address(h));
+    let names: Vec<String> = names.into_iter().cloned().collect();
+    let mut out: Vec<String> = addresses.into_iter().cloned().collect();
+    out.extend(
+        crate::net::game_ips(&names)
+            .await
+            .into_iter()
+            .map(|ip| ip.to_string()),
+    );
+    out.sort();
+    out.dedup();
+    out
+}
+
 pub(super) fn with_separator(dir: &Path) -> String {
     let mut s = dir.to_string_lossy().into_owned();
     if !s.ends_with('\\') {
@@ -221,7 +263,10 @@ pub async fn start(
         &servers.domains,
         &servers.ips,
     )?;
-    prepare_lists(paths, &bundle, &lists, plan.ipset)?;
+    let extra = game_addresses(&plan.game_hosts).await;
+    // Игровым профилям Flowseal список нужен всегда: они выбирают трафик только по нему.
+    let full = plan.ipset || plan.games_only || plan.game_filter != GameFilter::Off;
+    prepare_lists(paths, &bundle, &lists, full, &extra)?;
     if strategy.needs_timestamps && plan.tcp_timestamps {
         enable_tcp_timestamps();
     }
@@ -234,6 +279,7 @@ pub async fn start(
             game: plan.game_filter,
             youtube_ws: plan.youtube_ws,
             interface,
+            games_only: plan.games_only,
         },
     );
     settle().await;

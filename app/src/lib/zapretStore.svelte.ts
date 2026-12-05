@@ -1,17 +1,22 @@
 // Состояние zapret, общее для главной и вкладки Zapret. Живёт дольше страниц:
 // можно уйти на другую вкладку, а начатый подбор или проверка допишут итог сюда.
 
+import { tick } from "svelte";
 import {
   onZapretCheck,
+  setChoice,
   zapretAutoselect,
   zapretCheck,
   zapretDiagnose,
   zapretLast,
+  type CheckKind,
   type CheckRecord,
   type ZapretDiagnosis,
   type ZapretPick,
   type ZapretProgress,
 } from "./api";
+import { choice, currentChoice } from "./choiceStore.svelte";
+import { conn } from "./connectionStore.svelte";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -34,15 +39,31 @@ export const diagnosis = $state({
   error: null as string | null,
 });
 
+/** Что проверяют проверка и подбор: Rust решает так же — по «Только для игр». */
+const kindNow = (): CheckKind => (choice.zapret.gamesOnly ? "games" : "services");
+
 /** Подбор стратегии: кнопка на главной, во вкладке или «Почему не работает?». */
 export async function startAutoselect() {
+  await autoselect(null);
+}
+
+/** «Подобрать для игр»: включает «Только для игр» и подбирает стратегию по играм. */
+export async function startGamesPick() {
+  await autoselect(true);
+}
+
+async function autoselect(gamesOnly: boolean | null) {
   if (pick.running) return;
   pick.running = true;
   pick.result = null;
   pick.error = null;
   pick.progress = null;
   try {
-    pick.result = await zapretAutoselect((p) => (pick.progress = p));
+    if (gamesOnly !== null && choice.zapret.gamesOnly !== gamesOnly) {
+      choice.zapret = { ...choice.zapret, gamesOnly };
+      await settle();
+    }
+    pick.result = await zapretAutoselect((p) => (pick.progress = p), kindNow());
   } catch (e) {
     pick.error = message(e);
   } finally {
@@ -55,12 +76,20 @@ export async function runCheck() {
   check.running = true;
   check.error = null;
   try {
-    check.last = await zapretCheck();
+    check.last = await zapretCheck(kindNow());
   } catch (e) {
     check.error = message(e);
   } finally {
     check.running = false;
   }
+}
+
+/** Rust подбирает по своему выбору: новый режим должен дойти до него. Запущенный zapret
+ *  `watchReconnect` перезапустит с новым режимом — подбор ждёт, иначе прервался бы. */
+async function settle() {
+  await tick();
+  for (let i = 0; conn.busy && i < 600; i++) await new Promise((r) => setTimeout(r, 100));
+  if (choice.restored) await setChoice(currentChoice());
 }
 
 export async function runDiagnosis() {

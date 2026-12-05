@@ -2,9 +2,10 @@
 //! обслуживание комплекта.
 //!
 //! Стратегии, конфликты и комплект знает служба (он лежит рядом с ней). Проверка
-//! идёт отсюда: служба запускает winws2, а приложение проверяет цели Flowseal
-//! (Discord, YouTube) обычными запросами — TLS 1.2 и TLS 1.3, как
-//! `test zapret.ps1`, плюс загрузку больше 32 КБ, чтобы поймать заморозку после
+//! идёт отсюда: служба запускает winws2, а приложение проверяет цели (`targets`:
+//! Discord и YouTube, как у Flowseal, или игровые платформы и хостинги в режиме
+//! «Только для игр») обычными запросами — TLS 1.2 и TLS 1.3, как
+//! `test zapret.ps1`, плюс загрузки больше 32 КБ, чтобы поймать заморозку после
 //! первых 16–20 КБ. Цели — публичные сервисы, а не VPN-серверы, поэтому
 //! NetGovernor здесь не нужен: столько же соединений открывает одна вкладка YouTube.
 
@@ -27,6 +28,7 @@ mod autoselect;
 mod check;
 mod diagnose;
 mod error;
+mod targets;
 mod watch;
 
 // Команды окна (`generate_handler!` в main.rs) и то, что зовут трей и профили сетей,
@@ -35,6 +37,7 @@ pub use autoselect::*;
 pub use check::*;
 pub use diagnose::*;
 pub use error::ZapretError;
+pub use targets::CheckKind;
 pub use watch::*;
 
 /// Стратегия по умолчанию — основная у Flowseal.
@@ -45,38 +48,10 @@ pub const CHECK_EVENT: &str = "zapret-check";
 /// Автопроверка что-то сделала сама или требует внимания.
 pub const AUTO_EVENT: &str = "zapret-auto";
 
-/// Название (по-русски и по-английски) и адрес.
-const TARGETS: &[(&str, &str, &str)] = &[
-    ("Discord", "Discord", "https://discord.com/"),
-    (
-        "Discord: подключение",
-        "Discord: gateway",
-        "https://gateway.discord.gg/",
-    ),
-    (
-        "Discord: файлы",
-        "Discord: files",
-        "https://cdn.discordapp.com/",
-    ),
-    ("YouTube", "YouTube", "https://www.youtube.com/"),
-    (
-        "YouTube: картинки",
-        "YouTube: images",
-        "https://i.ytimg.com/",
-    ),
-    (
-        "YouTube: видео",
-        "YouTube: video",
-        "https://redirector.googlevideo.com/",
-    ),
-];
-/// Картинка YouTube больше 32 КБ: если поток встаёт на 16–20 КБ — это заморозка DPI.
-const DOWNLOAD: &str = "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg";
+/// Загрузка проходит дальше окна заморозки, если отдала столько.
 const DOWNLOAD_ENOUGH: u64 = 32 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(6);
 const STALL: Duration = Duration::from_secs(4);
-/// Две проверки на цель (TLS 1.3 и TLS 1.2) и одна загрузка.
-pub const MAX_SCORE: u32 = TARGETS.len() as u32 * 2 + 1;
 /// Сколько проверок можно провалить и считать, что всё работает (одна цель капризничает).
 const TOLERANCE: u32 = 2;
 /// Автопроверка: раз в полчаса и после смены сети.
@@ -112,6 +87,15 @@ pub struct ZapretChoice {
     /// поля нет (0): подбор был для winws (Flowseal 1.x) и сбрасывается ([`Self::migrate_engine`]).
     #[serde(default)]
     pub engine: u64,
+    /// «Только для игр»: winws2 трогает лишь игровой трафик (профили по IP-списку), а
+    /// YouTube и Discord идут как есть — например, через VPN на роутере. Проверка и
+    /// автоподбор тогда смотрят на игровые платформы и хостинги.
+    pub games_only: bool,
+    /// Свои адреса серверов игр (домены или IP/подсети) — в IP-список zapret.
+    pub game_hosts: Vec<String>,
+    /// Итог автоподбора для игр — отдельно: стратегия, лучшая для YouTube, для игр может
+    /// быть не лучшей.
+    pub games_by_network: HashMap<String, String>,
 }
 
 impl Default for ZapretChoice {
@@ -128,6 +112,9 @@ impl Default for ZapretChoice {
             telegram: true,
             telegram_route: kvt_core::tgproxy::Route::default(),
             engine: kvt_core::zapret::ENGINE_MAJOR,
+            games_only: false,
+            game_hosts: Vec::new(),
+            games_by_network: HashMap::new(),
         }
     }
 }
@@ -141,15 +128,61 @@ impl ZapretChoice {
             return false;
         }
         self.engine = kvt_core::zapret::ENGINE_MAJOR;
-        let had = !self.by_network.is_empty();
+        let had = !self.by_network.is_empty() || !self.games_by_network.is_empty();
         self.by_network.clear();
+        self.games_by_network.clear();
         had
+    }
+
+    /// Настройки для «Гибрида»: мимо VPN там идут только YouTube и Discord, игры — через
+    /// VPN, где winws2 их не видит. «Только для игр» в нём не действует: без профилей
+    /// YouTube и Discord они шли бы напрямую без обхода.
+    pub fn for_hybrid(&self) -> Self {
+        Self {
+            games_only: false,
+            ..self.clone()
+        }
+    }
+
+    /// Что проверяют проверка и автоподбор.
+    pub fn check_kind(&self) -> CheckKind {
+        if self.games_only {
+            CheckKind::Games
+        } else {
+            CheckKind::Services
+        }
+    }
+
+    /// Итоги автоподбора для текущего режима (для игр — свои).
+    pub fn picks(&self) -> &HashMap<String, String> {
+        if self.games_only {
+            &self.games_by_network
+        } else {
+            &self.by_network
+        }
+    }
+
+    pub fn picks_mut(&mut self) -> &mut HashMap<String, String> {
+        if self.games_only {
+            &mut self.games_by_network
+        } else {
+            &mut self.by_network
+        }
+    }
+
+    /// Игровой фильтр с учётом режима: «Только для игр» без него не имеет смысла —
+    /// выключенный значит «TCP и UDP».
+    pub fn effective_game_filter(&self) -> GameFilter {
+        match self.game_filter {
+            GameFilter::Off if self.games_only => GameFilter::All,
+            other => other,
+        }
     }
 
     /// Стратегия для сети: подобранная для неё, иначе выбранная, иначе основная.
     pub fn strategy_for(&self, network: Option<&str>) -> String {
         network
-            .and_then(|k| self.by_network.get(k))
+            .and_then(|k| self.picks().get(k))
             .or(self.strategy.as_ref())
             .cloned()
             .unwrap_or_else(|| DEFAULT_STRATEGY.to_owned())
@@ -160,7 +193,7 @@ impl ZapretChoice {
     pub fn plan(&self, network: Option<&str>) -> ZapretPlan {
         ZapretPlan {
             strategy: self.strategy_for(network),
-            game_filter: self.game_filter,
+            game_filter: self.effective_game_filter(),
             tcp_timestamps: self.tcp_timestamps,
             youtube_ws: self.youtube_ws,
             domains: Vec::new(),
@@ -171,6 +204,15 @@ impl ZapretChoice {
                 Vec::new()
             },
             ipset: self.ipset,
+            games_only: self.games_only,
+            // Служба отвергла бы весь запуск из-за одной испорченной строки в настройках.
+            game_hosts: self
+                .game_hosts
+                .iter()
+                .filter(|h| kvt_core::zapret::valid_game_host(h))
+                .take(kvt_core::zapret::MAX_GAME_HOSTS)
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -451,14 +493,55 @@ mod tests {
             .all(|d| kvt_core::zapret::valid_domain(d)));
     }
 
+    const MAX_SCORE: u32 = 13;
+
     fn check(passed: u32) -> Check {
         Check {
+            kind: CheckKind::Services,
             targets: Vec::new(),
-            download: true,
+            downloads: Vec::new(),
             passed,
             max: MAX_SCORE,
             latency_ms: 100,
         }
+    }
+
+    /// «Только для игр»: свой подбор для сетей, игровой фильтр не бывает выключен, в
+    /// службу уходят только правильные свои адреса.
+    #[test]
+    fn games_only_has_its_own_picks_and_filter() {
+        let mut c = ZapretChoice::default();
+        c.by_network.insert("home".into(), "general (ALT4)".into());
+        c.games_only = true;
+        assert_eq!(c.check_kind(), CheckKind::Games);
+        assert_eq!(c.strategy_for(Some("home")), "general");
+        c.picks_mut().insert("home".into(), "general (ALT9)".into());
+        assert_eq!(c.strategy_for(Some("home")), "general (ALT9)");
+        assert_eq!(c.by_network["home"], "general (ALT4)");
+        // «Гибрид» обходит YouTube и Discord как обычно, со стратегией для них.
+        let hybrid = c.for_hybrid().plan(Some("home"));
+        assert!(!hybrid.games_only);
+        assert_eq!(hybrid.strategy, "general (ALT4)");
+        assert_eq!(hybrid.game_filter, GameFilter::Off);
+        c.game_hosts = vec![
+            "eu.game.example.com".into(),
+            "1.2.3.0/24".into(),
+            "0.0.0.0/0".into(),
+            "bad\nhost".into(),
+        ];
+        let p = c.plan(Some("home"));
+        assert!(p.games_only);
+        assert_eq!(p.game_filter, GameFilter::All);
+        assert_eq!(p.game_hosts, ["eu.game.example.com", "1.2.3.0/24"]);
+        c.game_filter = GameFilter::Udp;
+        assert_eq!(c.plan(None).game_filter, GameFilter::Udp);
+        c.games_only = false;
+        c.game_filter = GameFilter::Off;
+        assert_eq!(c.plan(None).game_filter, GameFilter::Off);
+        // Сброс подбора при смене линии Flowseal касается и подбора для игр.
+        c.engine = 0;
+        assert!(c.migrate_engine());
+        assert!(c.games_by_network.is_empty());
     }
 
     #[test]
@@ -571,14 +654,18 @@ mod tests {
 
     /// Цели из этой сети: `cargo test -p kvt-app real_zapret_targets -- --ignored --nocapture`.
     #[tokio::test]
-    #[ignore = "ходит на Discord и YouTube"]
+    #[ignore = "ходит на Discord, YouTube, игровые платформы и хостинги"]
     async fn real_zapret_targets() {
-        let c = measure().await;
-        println!("{} из {MAX_SCORE}, {} мс", c.passed, c.latency_ms);
-        for t in &c.targets {
-            println!("{:24} TLS1.3 {:?} TLS1.2 {:?}", t.name, t.tls13, t.tls12);
+        for kind in [CheckKind::Services, CheckKind::Games] {
+            let c = measure(kind).await;
+            println!("{kind:?}: {} из {}, {} мс", c.passed, c.max, c.latency_ms);
+            for t in &c.targets {
+                println!("{:28} TLS1.3 {:?} TLS1.2 {:?}", t.name, t.tls13, t.tls12);
+            }
+            for d in &c.downloads {
+                println!("{:28} загрузка: {}", d.name, d.ok);
+            }
         }
-        println!("загрузка: {}", c.download);
     }
 
     /// Последний релиз Flowseal нашей линии: `cargo test -p kvt-app real_flowseal_release -- --ignored --nocapture`.

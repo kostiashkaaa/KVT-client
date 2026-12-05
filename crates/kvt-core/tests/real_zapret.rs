@@ -65,6 +65,7 @@ fn every_flowseal_strategy_is_accepted() {
                     game: GameFilter::Off,
                     youtube_ws: ws,
                     interface: None,
+                    games_only: false,
                 },
             );
             assert!(args.iter().all(|a| !a.contains('%')), "{id}: {args:?}");
@@ -171,17 +172,21 @@ fn every_strategy_passes_winws2_dry_run() {
         let id = path.file_stem().unwrap().to_string_lossy().into_owned();
         let s = parse_bat(&id, &std::fs::read_to_string(&path).unwrap()).unwrap();
         // Каждая стратегия — в режиме по умолчанию; режимы и фильтры — на основной.
-        let mut variants = vec![(YoutubeWs::default(), GameFilter::Off, None)];
+        // И каждая — «только для игр» (так её запускает подбор для игр).
+        let mut variants = vec![
+            (YoutubeWs::default(), GameFilter::Off, None, false),
+            (YoutubeWs::default(), GameFilter::All, None, true),
+        ];
         if id == "general" {
             for ws in [YoutubeWs::Off, YoutubeWs::Fake, YoutubeWs::Disorder2] {
-                variants.push((ws, GameFilter::Off, None));
+                variants.push((ws, GameFilter::Off, None, false));
             }
             for game in [GameFilter::Tcp, GameFilter::Udp, GameFilter::All] {
-                variants.push((YoutubeWs::default(), game, None));
+                variants.push((YoutubeWs::default(), game, None, false));
             }
-            variants.push((YoutubeWs::default(), GameFilter::All, Some(1)));
+            variants.push((YoutubeWs::default(), GameFilter::All, Some(1), false));
         }
-        for (ws, game, interface) in variants {
+        for (ws, game, interface, games_only) in variants {
             let args = render(
                 &s,
                 &RenderContext {
@@ -190,8 +195,19 @@ fn every_strategy_passes_winws2_dry_run() {
                     game,
                     youtube_ws: ws,
                     interface,
+                    games_only,
                 },
             );
+            if games_only {
+                // Остались только профили по IP-списку — и хотя бы один игровой.
+                for p in args.split(|a| a == "--new").skip(1) {
+                    if p.iter().any(|a| a.starts_with("--template=")) {
+                        continue;
+                    }
+                    assert!(p.iter().any(|a| a.starts_with("--ipset=")), "{id}: {p:?}");
+                }
+                assert!(args.iter().any(|a| a == "--filter-udp=1024-65535"), "{id}");
+            }
             // В манифесте winws2 — requireAdministrator; для `--dry-run` права не нужны.
             let run = || {
                 std::process::Command::new(&exe)

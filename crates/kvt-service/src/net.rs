@@ -346,6 +346,32 @@ pub fn known_ips(host: &str) -> Vec<IpAddr> {
         .unwrap_or_default()
 }
 
+/// Адреса доменов серверов игр (свои адреса zapret): через DoH мимо туннеля, не дольше
+/// `CONNECT_DOH_BUDGET`. Не нашлось — имени просто нет в IP-списке: запуск zapret
+/// из-за этого не срывается, а системный DNS провайдера не спрашивается.
+pub async fn game_ips(names: &[String]) -> Vec<IpAddr> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let doh = Doh {
+        first: "cloudflare",
+        governor: &GOVERNOR,
+    };
+    let local = crate::wfp::physical_ipv4();
+    let lookup = kvt_core::dns::names::resolve(names, &doh, local, Origin::Service);
+    let found = tokio::time::timeout(CONNECT_DOH_BUDGET, lookup)
+        .await
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for name in names {
+        match found.get(name) {
+            Some(Lookup::Found(ips)) => out.extend(ips.iter().copied()),
+            _ => tracing::warn!(host = %name, "zapret: адрес игры не найден через DoH"),
+        }
+    }
+    out
+}
+
 /// Сколько подключение ждёт DoH, прежде чем взять прежние адреса.
 const CONNECT_DOH_BUDGET: Duration = Duration::from_secs(5);
 

@@ -33,6 +33,22 @@ fn windivert_busy_only_on_open_error() {
 }
 
 #[test]
+fn own_game_addresses_follow_the_list() {
+    use super::launch::with_addresses;
+    let own = ["1.2.3.4".to_owned(), "10.0.0.0/8".to_owned()];
+    assert_eq!(with_addresses(String::new(), &own), "1.2.3.4\n10.0.0.0/8\n");
+    // Последняя строка списка без перевода строки не склеивается со своими адресами.
+    assert_eq!(
+        with_addresses("5.6.7.0/24".to_owned(), &own),
+        "5.6.7.0/24\n1.2.3.4\n10.0.0.0/8\n"
+    );
+    assert_eq!(
+        with_addresses("5.6.7.0/24\n".to_owned(), &[]),
+        "5.6.7.0/24\n"
+    );
+}
+
+#[test]
 fn dll_init_failure_is_recognized() {
     use super::launch::dll_init_failed;
     // Так `ExitStatus` выводит STATUS_DLL_INIT_FAILED.

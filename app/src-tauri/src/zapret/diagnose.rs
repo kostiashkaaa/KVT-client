@@ -347,9 +347,13 @@ pub fn conclude(f: &ZapretFacts) -> ZapretDiagnosis {
     } else {
         StepState::Fail
     };
+    let checked = match check.kind {
+        CheckKind::Services => tr("Discord и YouTube", "Discord and YouTube"),
+        CheckKind::Games => tr("Игровые платформы и хостинги", "Game platforms and hosting"),
+    };
     step(
         &mut steps,
-        tr("Discord и YouTube", "Discord and YouTube"),
+        checked,
         state,
         trf!(
             "Открывается {} из {} проверок",
@@ -373,8 +377,9 @@ pub fn conclude(f: &ZapretFacts) -> ZapretDiagnosis {
             Tone::Ok,
             tr("zapret работает", "zapret works"),
             trf!(
-                "Discord и YouTube открываются ({} из {}).{hint}",
-                "Discord and YouTube open ({} of {}).{hint}",
+                "{} открываются ({} из {}).{hint}",
+                "{} open ({} of {}).{hint}",
+                checked,
                 check.passed,
                 check.max
             ),

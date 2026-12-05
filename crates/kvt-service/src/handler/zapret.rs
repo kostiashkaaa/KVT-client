@@ -12,6 +12,23 @@ pub(super) fn invalid_zapret(plan: &ZapretPlan) -> Option<String> {
             plan.strategy
         ));
     }
+    if plan.game_hosts.len() > kvt_core::zapret::MAX_GAME_HOSTS {
+        return Some(kvt_core::trf!(
+            "слишком много адресов игр: больше {}",
+            "too many game addresses: more than {}",
+            kvt_core::zapret::MAX_GAME_HOSTS
+        ));
+    }
+    if let Some(h) = plan
+        .game_hosts
+        .iter()
+        .find(|h| !kvt_core::zapret::valid_game_host(h))
+    {
+        return Some(kvt_core::trf!(
+            "недопустимый адрес игры «{h}»",
+            "invalid game address “{h}”"
+        ));
+    }
     plan.domains
         .iter()
         .chain(&plan.exclude_domains)

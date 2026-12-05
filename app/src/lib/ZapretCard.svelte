@@ -4,16 +4,19 @@
   import {
     currentNetwork,
     onNetworkChanged,
+    picksOf,
     strategyFor,
     strategyTitle,
     zapretAutoselectCancel,
     zapretConflicts,
     zapretStopConflicts,
     zapretStrategies,
+    withStrategy,
     type ZapretConflict,
     type ZapretStrategy,
   } from "./api";
-  import { check, listenChecks, pick, startAutoselect } from "./zapretStore.svelte";
+  import { check, listenChecks, pick, startAutoselect, startGamesPick } from "./zapretStore.svelte";
+  import { offerGames, pickSummary } from "./zapret/pickSummary";
   import { choice } from "./choiceStore.svelte";
   import { conn } from "./connectionStore.svelte";
 
@@ -42,13 +45,11 @@
 
   const current = $derived(strategyFor(zapret, networkKey));
   const currentInfo = $derived(strategies.find((s) => s.id === current) ?? null);
-  const pickedForNetwork = $derived(networkKey !== null && zapret.byNetwork[networkKey] !== undefined);
+  const pickedForNetwork = $derived(networkKey !== null && picksOf(zapret)[networkKey] !== undefined);
 
   /** Ручной выбор действует и в этой сети: подобранная для неё стратегия забывается. */
   function choose(id: string) {
-    const byNetwork = { ...zapret.byNetwork };
-    if (networkKey) delete byNetwork[networkKey];
-    choice.zapret = { ...zapret, strategy: id, byNetwork };
+    choice.zapret = withStrategy(zapret, id, networkKey);
   }
 
   let conflicts = $state<ZapretConflict[]>([]);
@@ -85,7 +86,7 @@
         {#if pick.running}
           {t("Подбор стратегии…", "Picking a strategy…")}
         {:else}
-          {pickedForNetwork ? t("Подобрана для этой сети", "Picked for this network") : t("Выбрана вручную", "Chosen manually")}{#if check.last}
+          {#if zapret.gamesOnly}{t("Для игр · ", "For games · ")}{/if}{pickedForNetwork ? t("Подобрана для этой сети", "Picked for this network") : t("Выбрана вручную", "Chosen manually")}{#if check.last}
             {t(`· проверка: ${check.last.check.passed} из ${check.last.check.max}`, `· check: ${check.last.check.passed} of ${check.last.check.max}`)}{/if}
         {/if}
       </p>
@@ -113,7 +114,9 @@
           disabled={vpnConnected}
           title={vpnConnected
             ? t("Отключите VPN: подбор проверяет сайты напрямую", "Disconnect the VPN: picking checks sites directly")
-            : t("Перебирает стратегии и проверяет Discord и YouTube (TLS 1.2, TLS 1.3, загрузка больше 32 КБ). До трёх минут", "Tries strategies and checks Discord and YouTube (TLS 1.2, TLS 1.3, a download over 32 KB). Up to three minutes")}
+            : zapret.gamesOnly
+              ? t("Перебирает стратегии и проверяет игровые платформы и загрузку с хостингов игровых серверов. До трёх минут", "Tries strategies and checks game platforms and downloads from game server hosting. Up to three minutes")
+              : t("Перебирает стратегии и проверяет Discord и YouTube (TLS 1.2, TLS 1.3, загрузка больше 32 КБ). До трёх минут", "Tries strategies and checks Discord and YouTube (TLS 1.2, TLS 1.3, a download over 32 KB). Up to three minutes")}
           onclick={startAutoselect}
         >
           {t("Подобрать", "Pick")}
@@ -169,17 +172,14 @@
     <p class="note">{pick.error}</p>
   {:else if pick.result && !pick.running}
     {@const r = pick.result}
-    <p class="result appear" class:good={r.best !== null || r.baseline === r.max}>
-      {#if r.cancelled && !r.best}
-        {t("Подбор остановлен.", "Picking stopped.")}
-      {:else if r.best}
-        {t(`Лучше всего работает ${r.bestTitle}: ${r.score} из ${r.max} проверок (без zapret — ${r.baseline}). Стратегия выбрана для этой сети.`, `${r.bestTitle} works best: ${r.score} of ${r.max} checks (without zapret — ${r.baseline}). The strategy is chosen for this network.`)}
-      {:else if r.baseline === r.max}
-        {t("YouTube и Discord открываются и без zapret — в этой сети он не нужен.", "YouTube and Discord open even without zapret — it isn't needed on this network.")}
-      {:else}
-        {t(`Ни одна стратегия не помогла (${r.baseline} из ${r.max} без zapret). Попробуйте режим «Гибрид» или VPN.`, `No strategy helped (${r.baseline} of ${r.max} without zapret). Try Hybrid or VPN mode.`)}
+    <div class="result appear" class:good={r.best !== null || r.baseline === r.max}>
+      <p>
+        {pickSummary(r, t(`Ни одна стратегия не помогла (${r.baseline} из ${r.max} без zapret). Попробуйте режим «Гибрид» или VPN.`, `No strategy helped (${r.baseline} of ${r.max} without zapret). Try Hybrid or VPN mode.`))}
+      </p>
+      {#if offerGames(r) && !vpnConnected}
+        <button class="btn" onclick={startGamesPick}>{t("Подобрать для игр", "Pick for games")}</button>
       {/if}
-    </p>
+    </div>
   {/if}
 </section>
 
@@ -299,10 +299,22 @@
   }
 
   .result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
     padding: var(--space-2) var(--space-3);
     border-left: 3px solid var(--warn);
     border-radius: var(--radius-s);
     background: var(--warn-subtle);
+  }
+
+  .result p {
+    margin: 0;
+  }
+
+  .result .btn {
+    flex: none;
   }
 
   .result.good {

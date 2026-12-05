@@ -10,6 +10,41 @@ export type GameFilter = "off" | "tcp" | "udp" | "all";
 /** Режим YouTube WS (профиль Flowseal для загрузки видео): выключен или один из трёх. */
 export type YoutubeWs = "off" | "fake" | "disorder" | "disorder2";
 
+/** Что проверяет проверка zapret: Discord и YouTube или игровые платформы и хостинги. */
+export type CheckKind = "services" | "games";
+
+/** Сколько своих адресов игр можно добавить (`MAX_GAME_HOSTS` в kvt-core). */
+export const MAX_GAME_HOSTS = 256;
+
+/** IPv6 проверяет разбор URL — тот же строгий, что у браузера. */
+function isIpv6(s: string): boolean {
+  if (!s.includes(":")) return false;
+  try {
+    return new URL(`http://[${s}]/`).hostname.length > 2;
+  } catch {
+    return false;
+  }
+}
+
+/** Адрес сервера игры: IP или подсеть (не /0) или домен с точкой. Как `valid_game_host`. */
+export function validGameHost(s: string): boolean {
+  const cidr = /^([0-9a-fA-F:.]+)(?:\/(\d{1,3}))?$/.exec(s);
+  if (cidr) {
+    const ip = cidr[1]!;
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+    const max = v4 ? 32 : 128;
+    const okIp = v4 ? v4.slice(1).every((o) => Number(o) <= 255) : isIpv6(ip);
+    const prefix = cidr[2] === undefined ? max : Number(cidr[2]);
+    if (okIp && prefix >= 1 && prefix <= max) return true;
+    if (v4 || ip.includes(":")) return false;
+  }
+  return (
+    s.length <= 253 &&
+    s.includes(".") &&
+    s.split(".").every((l) => /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(l))
+  );
+}
+
 export interface ZapretStrategy {
   /** Имя файла стратегии Flowseal без .bat: «general (ALT4)». */
   id: string;
@@ -42,6 +77,12 @@ export interface ZapretChoice {
   telegramRoute: TelegramRoute;
   /** Линия Flowseal, под которую подобран `byNetwork` (окно его не меняет). */
   engine?: number;
+  /** «Только для игр»: zapret трогает лишь игровой трафик (IP-список), YouTube и Discord — нет. */
+  gamesOnly: boolean;
+  /** Свои адреса серверов игр: домены или IP/подсети. */
+  gameHosts: string[];
+  /** Итог автоподбора для игр — для каждой сети отдельно от `byNetwork`. */
+  gamesByNetwork: Record<string, string>;
 }
 
 export type TelegramRoute = "vpn_first" | "direct";
@@ -57,7 +98,24 @@ export const defaultZapret = (): ZapretChoice => ({
   autoPick: true,
   telegram: true,
   telegramRoute: "direct",
+  gamesOnly: false,
+  gameHosts: [],
+  gamesByNetwork: {},
 });
+
+/** Итоги автоподбора для текущего режима: для игр — свои. */
+export function picksOf(z: ZapretChoice): Record<string, string> {
+  return (z.gamesOnly ? z.gamesByNetwork : z.byNetwork) ?? {};
+}
+
+/** Выбор стратегии вручную: подбор для этой сети (в текущем режиме) забывается. */
+export function withStrategy(z: ZapretChoice, id: string, networkKey: string | null): ZapretChoice {
+  const picks = { ...picksOf(z) };
+  if (networkKey) delete picks[networkKey];
+  return z.gamesOnly
+    ? { ...z, strategy: id, gamesByNetwork: picks }
+    : { ...z, strategy: id, byNetwork: picks };
+}
 
 /** Стратегия для сети: подобранная для неё, иначе выбранная, иначе основная. */
 export function strategyFor(
@@ -65,7 +123,7 @@ export function strategyFor(
   networkKey: string | null,
 ): string {
   return (
-    (networkKey ? z.byNetwork[networkKey] : undefined) ??
+    (networkKey ? picksOf(z)[networkKey] : undefined) ??
     z.strategy ??
     "general"
   );
@@ -84,6 +142,8 @@ export interface ZapretConflict {
 }
 
 export interface ZapretPick {
+  /** Что проверялось: сервисы или игры. */
+  kind: CheckKind;
   best: string | null;
   bestTitle: string | null;
   score: number;
@@ -139,47 +199,52 @@ export async function zapretStopConflicts(): Promise<ZapretConflict[]> {
 
 let previewCancel = false;
 
+/** `kind` нужен только превью: в приложении цели выбирает Rust по настройкам. */
 export async function zapretAutoselect(
   onProgress: (p: ZapretProgress) => void,
+  kind: CheckKind = "services",
 ): Promise<ZapretPick> {
   if (!inTauri) {
+    const max = kind === "games" ? 16 : 13;
     previewCancel = false;
     const strategies = previewStrategies();
     const total = strategies.length;
-    onProgress({ index: 0, total, title: t("Без zapret", "Without zapret"), score: null, max: 13 });
+    onProgress({ index: 0, total, title: t("Без zapret", "Without zapret"), score: null, max });
     await new Promise((r) => setTimeout(r, 500));
-    onProgress({ index: 0, total, title: t("Без zapret", "Without zapret"), score: 4, max: 13 });
+    onProgress({ index: 0, total, title: t("Без zapret", "Without zapret"), score: 4, max });
     const tried: ZapretPick["tried"] = [];
     for (const [i, s] of strategies.slice(0, 4).entries()) {
       if (previewCancel) {
         return {
+          kind,
           best: null,
           bestTitle: null,
           score: 4,
-          max: 13,
+          max,
           baseline: 4,
           tested: i,
           cancelled: true,
           tried,
         };
       }
-      onProgress({ index: i + 1, total, title: s.title, score: null, max: 13 });
+      onProgress({ index: i + 1, total, title: s.title, score: null, max });
       await new Promise((r) => setTimeout(r, 700));
-      const passed = i === 3 ? 13 : 6 + i;
+      const passed = i === 3 ? max : 6 + i;
       tried.push({ id: s.id, title: s.title, passed });
       onProgress({
         index: i + 1,
         total,
         title: s.title,
         score: passed,
-        max: 13,
+        max,
       });
     }
     return {
+      kind,
       best: "general (ALT4)",
       bestTitle: "ALT4",
-      score: 13,
-      max: 13,
+      score: max,
+      max,
       baseline: 4,
       tested: 4,
       cancelled: false,
@@ -244,10 +309,16 @@ export interface TargetCheck {
   tls12: number | null;
 }
 
-export interface ZapretCheck {
-  targets: TargetCheck[];
+export interface DownloadCheck {
+  name: string;
   /** Загрузка больше 32 КБ прошла без обрыва. */
-  download: boolean;
+  ok: boolean;
+}
+
+export interface ZapretCheck {
+  kind: CheckKind;
+  targets: TargetCheck[];
+  downloads: DownloadCheck[];
   passed: number;
   max: number;
   latencyMs: number;
@@ -277,24 +348,42 @@ export type ZapretAutoEvent =
   | { kind: "picked"; title: string; passed: number; max: number }
   | { kind: "unhealthy"; passed: number; max: number };
 
-const previewCheck = (passed: number): ZapretCheck => ({
-  targets: [
-    ["Discord", 480, 530],
-    [t("Discord: подключение", "Discord: gateway"), 570, null],
-    [t("Discord: файлы", "Discord: files"), 470, 520],
-    ["YouTube", 390, 410],
-    [t("YouTube: картинки", "YouTube: images"), 320, 370],
-    [t("YouTube: видео", "YouTube: video"), 300, 360],
-  ].map(([name, a, b]) => ({
-    name: name as string,
-    tls13: a as number | null,
-    tls12: b as number | null,
-  })),
-  download: true,
-  passed,
-  max: 13,
-  latencyMs: 4700,
-});
+const previewCheck = (passed: number, kind: CheckKind = "services"): ZapretCheck => {
+  const games = kind === "games";
+  const rows: [string, number | null, number | null][] = games
+    ? [
+        ["Steam", 520, 560],
+        ["Epic Games", 410, 430],
+        ["Riot Games (Valorant, LoL)", 620, 650],
+        ["Battle.net", 380, 400],
+        ["EA", 450, 470],
+        [t("Minecraft: вход", "Minecraft: sign-in"), 300, 330],
+      ]
+    : [
+        ["Discord", 480, 530],
+        [t("Discord: подключение", "Discord: gateway"), 570, null],
+        [t("Discord: файлы", "Discord: files"), 470, 520],
+        ["YouTube", 390, 410],
+        [t("YouTube: картинки", "YouTube: images"), 320, 370],
+        [t("YouTube: видео", "YouTube: video"), 300, 360],
+      ];
+  const downloads: DownloadCheck[] = games
+    ? [
+        { name: t("Хостинг Hetzner", "Hetzner hosting"), ok: true },
+        { name: t("Хостинг OVH", "OVH hosting"), ok: false },
+        { name: t("Хостинг Vultr", "Vultr hosting"), ok: true },
+        { name: "Cloudflare", ok: true },
+      ]
+    : [{ name: t("YouTube: загрузка", "YouTube: download"), ok: true }];
+  return {
+    kind,
+    targets: rows.map(([name, tls13, tls12]) => ({ name, tls13, tls12 })),
+    downloads,
+    passed,
+    max: games ? 16 : 13,
+    latencyMs: 4700,
+  };
+};
 
 export async function zapretInfo(): Promise<ZapretInfo> {
   if (!inTauri) {
@@ -354,13 +443,14 @@ export async function zapretRepair(): Promise<MaintenanceReport> {
   return invoke<MaintenanceReport>("zapret_repair");
 }
 
-export async function zapretCheck(): Promise<CheckRecord> {
+/** `kind` нужен только превью: в приложении цели выбирает Rust по настройкам. */
+export async function zapretCheck(kind: CheckKind = "services"): Promise<CheckRecord> {
   if (!inTauri) {
     await new Promise((r) => setTimeout(r, 1200));
     return {
       at: Math.floor(Date.now() / 1000),
       strategy: "general (ALT4)",
-      check: previewCheck(12),
+      check: previewCheck(kind === "games" ? 15 : 12, kind),
     };
   }
   return invoke<CheckRecord>("zapret_check");

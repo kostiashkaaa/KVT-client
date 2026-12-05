@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultZapret, formatBytes, formatElapsed, strategyFor, strategyTitle } from "./api";
+import { defaultZapret, formatBytes, formatElapsed, strategyFor, strategyTitle, validGameHost, withStrategy } from "./api";
 import { count, plural, setLang } from "./i18n";
 import { tidy } from "./typography";
 
@@ -74,6 +74,27 @@ describe("стратегия zapret", () => {
     expect(strategyFor(z, "cafe")).toBe("general");
     expect(strategyFor({ ...z, strategy: "general (ALT2)" }, "cafe")).toBe("general (ALT2)");
     expect(strategyFor({ ...z, strategy: "general (ALT2)" }, null)).toBe("general (ALT2)");
+  });
+
+  it("у режима «Только для игр» свои подобранные стратегии", () => {
+    const z = { ...defaultZapret(), strategy: null, byNetwork: { home: "general (ALT4)" }, gamesByNetwork: { home: "general (ALT9)" } };
+    expect(strategyFor(z, "home")).toBe("general (ALT4)");
+    const games = { ...z, gamesOnly: true };
+    expect(strategyFor(games, "home")).toBe("general (ALT9)");
+    // Ручной выбор в режиме игр забывает подбор для игр, подбор для сервисов остаётся.
+    const chosen = withStrategy(games, "general (ALT2)", "home");
+    expect(chosen.gamesByNetwork).toEqual({});
+    expect(chosen.byNetwork).toEqual({ home: "general (ALT4)" });
+    expect(strategyFor(chosen, "home")).toBe("general (ALT2)");
+    expect(withStrategy(z, "general (ALT2)", "home").byNetwork).toEqual({});
+  });
+
+  it("адрес сервера игры: IP, подсеть или домен", () => {
+    for (const ok of ["1.2.3.4", "10.0.0.0/8", "2001:db8::1", "2001:db8::/32", "eu.game.example"]) {
+      expect(validGameHost(ok), ok).toBe(true);
+    }
+    const bad = ["0.0.0.0/0", "::/0", "1.2.3.256", "1.2.3.4/33", ":::::", "localhost", "-a.com", "a b.com", "x.com/../a", "1.2.3.4\n0.0.0.0/1"];
+    for (const b of bad) expect(validGameHost(b), b).toBe(false);
   });
 
   it("название без «general»", () => {

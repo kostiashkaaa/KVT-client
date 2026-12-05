@@ -201,7 +201,7 @@ pub(super) fn build(
             })
         });
     let picked_for = network
-        .filter(|n| choice.zapret.by_network.contains_key(&n.key))
+        .filter(|n| choice.zapret.picks().contains_key(&n.key))
         .map(|n| n.label.clone());
     PanelView {
         mode: choice.mode.clone().unwrap_or_else(|| "vpn".into()),

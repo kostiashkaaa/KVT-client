@@ -78,6 +78,69 @@ fn ctx(ws: YoutubeWs, game: GameFilter, interface: Option<u32>) -> RenderContext
         game,
         youtube_ws: ws,
         interface,
+        games_only: false,
+    }
+}
+
+/// «Только для игр»: из шаблона `GENERAL` остаются общие параметры, шаблоны и профили
+/// по IP-списку; профили по доменам, голос Discord и YouTube WS уходят.
+#[test]
+fn games_only_keeps_ip_profiles() {
+    let s = parse_bat("general", GENERAL).unwrap();
+    let args = render(
+        &s,
+        &RenderContext {
+            games_only: true,
+            ..ctx(YoutubeWs::Disorder, GameFilter::All, None)
+        },
+    );
+    let names: Vec<&str> = args
+        .iter()
+        .filter_map(|a| a.strip_prefix("--name="))
+        .collect();
+    assert_eq!(names, ["IP TLS", "GameFilter UDP"]);
+    assert!(
+        args.iter().all(|a| !a.starts_with("--hostlist=")),
+        "{args:?}"
+    );
+    assert!(args.iter().all(|a| !a.contains("wssize")), "{args:?}");
+    assert!(args[0].starts_with("--wf-tcp-out="));
+    assert!(args.contains(&"--filter-udp=1024-65535".to_owned()));
+    // Шаблоны на месте: профили их импортируют.
+    assert!(args.contains(&"--template=i".to_owned()));
+    assert!(args.contains(&"--template=h".to_owned()));
+    // Между профилями — ровно один `--new`, ни одного в начале или в конце.
+    let profiles: Vec<&[String]> = args.split(|a| a == "--new").collect();
+    assert_eq!(profiles.len(), 4, "{args:?}");
+    assert!(profiles.iter().all(|p| !p.is_empty()), "{args:?}");
+    // Свои исключения KVT — и в оставшихся профилях.
+    assert!(args.contains(&r"--ipset-exclude=l\ipset-exclude-user.txt".to_owned()));
+}
+
+#[test]
+fn game_hosts_are_addresses_or_domains() {
+    for ok in [
+        "1.2.3.4",
+        "10.0.0.0/8",
+        "2001:db8::/32",
+        "eu.game.example.com",
+        "play-1.example.net",
+    ] {
+        assert!(valid_game_host(ok), "{ok}");
+    }
+    for bad in [
+        "0.0.0.0/0",
+        "::/0",
+        "1.2.3.4/33",
+        "",
+        "a b.com",
+        "http://x.com",
+        "x.com/path",
+        "-",
+        "1.2.3.4/",
+        r"C:\x",
+    ] {
+        assert!(!valid_game_host(bad), "{bad}");
     }
 }
 

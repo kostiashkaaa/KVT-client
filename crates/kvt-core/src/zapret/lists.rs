@@ -16,6 +16,32 @@ pub fn valid_domain(d: &str) -> bool {
         })
 }
 
+/// Сколько своих адресов игр можно добавить в IP-список.
+pub const MAX_GAME_HOSTS: usize = 256;
+
+/// IP или подсеть для IP-списка winws2: `1.2.3.4`, `10.0.0.0/8`, `2001:db8::/32`.
+pub fn valid_address(s: &str) -> bool {
+    let (ip, prefix) = match s.split_once('/') {
+        Some((ip, prefix)) => (ip, Some(prefix)),
+        None => (s, None),
+    };
+    let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    // `/0` — «все адреса»: так игровой фильтр трогал бы любой трафик.
+    prefix.is_none_or(|p| p.parse::<u8>().is_ok_and(|p| (1..=max).contains(&p)))
+}
+
+/// Адрес сервера игры от пользователя: домен (служба найдёт его IP) или IP/подсеть.
+pub fn valid_game_host(s: &str) -> bool {
+    valid_address(s)
+        || (valid_domain(s)
+            && s.contains('.')
+            && s.split('.')
+                .all(|l| !l.starts_with('-') && !l.ends_with('-')))
+}
+
 /// Заглушка Flowseal: пустой список winws понимает как «всё», поэтому пустым он не бывает.
 pub const EMPTY_HOSTLIST: &str = "domain.example.abc";
 pub const EMPTY_IPSET: &str = "203.0.113.113/32";

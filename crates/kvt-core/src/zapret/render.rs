@@ -46,6 +46,11 @@ pub struct RenderContext<'a> {
     /// Индекс сетевого интерфейса. В гибриде winws2 работает только на физическом
     /// интерфейсе и не трогает пакеты внутри TUN.
     pub interface: Option<u32>,
+    /// «Только для игр»: остаются профили, которые выбирают трафик по IP-списку
+    /// (`--ipset=`: игровой фильтр и обход по адресам), а профили по именам сайтов и
+    /// голос Discord — нет. YouTube и Discord тогда идут как есть (например, через VPN
+    /// на роутере), YouTube WS не подставляется.
+    pub games_only: bool,
 }
 
 /// Значение флага-ссылки на шаблон: `--template=i` → `i`.
@@ -73,6 +78,13 @@ fn effective<'a>(
     out
 }
 
+/// Профиль выбирает трафик по IP-списку (сам или через шаблон).
+fn by_address(profile: &[String], templates: &HashMap<String, Vec<String>>) -> bool {
+    effective(profile, templates, 0)
+        .iter()
+        .any(|a| a.starts_with("--ipset="))
+}
+
 /// Готовые аргументы winws2.
 ///
 /// Наши исключения добавляются в профили, где их нет (с учётом шаблонов):
@@ -90,6 +102,7 @@ pub fn render(strategy: &Strategy, ctx: &RenderContext<'_>) -> Vec<String> {
         .args
         .iter()
         .flat_map(|a| match a.as_str() {
+            OPTIONS_MARKER | PROFILE_MARKER if ctx.games_only => Vec::new(),
             OPTIONS_MARKER => ctx.youtube_ws.options(),
             PROFILE_MARKER => ctx.youtube_ws.profile(),
             _ => vec![a.clone()],
@@ -115,12 +128,18 @@ pub fn render(strategy: &Strategy, ctx: &RenderContext<'_>) -> Vec<String> {
             templates.insert(name.to_owned(), p.clone());
         }
     }
+    let mut first = true;
     for (i, mut profile) in profiles.into_iter().enumerate() {
-        if i > 0 {
-            out.push("--new".to_owned());
-        }
         // Шаблон сам не работает: исключения получат профили, которые его импортируют.
         let template = value_of(&profile, "--template").next().is_some();
+        // Первый кусок — общие параметры (`--wf-*`, `--lua-init`): он остаётся всегда.
+        if ctx.games_only && i > 0 && !template && !by_address(&profile, &templates) {
+            continue;
+        }
+        if !first {
+            out.push("--new".to_owned());
+        }
+        first = false;
         if !template && profile.iter().any(|a| a.starts_with("--filter-")) {
             let all = effective(&profile, &templates, 0);
             // По имени — только туда, где профиль и так выбирается по имени хоста.

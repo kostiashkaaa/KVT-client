@@ -97,7 +97,9 @@
         <h2>{running ? t(`Работает · режим ${running.mode}`, `Running · ${running.mode} mode`) : t("Zapret выключен", "Zapret is off")}</h2>
         <p class="muted">
           {#if running}
-            {t(`Стратегия ${strategyTitle(running.strategy)}`, `Strategy ${strategyTitle(running.strategy)}`)}{#if networkLabel} {t(`· сеть ${networkLabel}`, `· network ${networkLabel}`)}{/if}
+            {t(`Стратегия ${strategyTitle(running.strategy)}`, `Strategy ${strategyTitle(running.strategy)}`)}{#if zapret.gamesOnly} {t("· только для игр", "· games only")}{/if}{#if networkLabel} {t(`· сеть ${networkLabel}`, `· network ${networkLabel}`)}{/if}
+          {:else if zapret.gamesOnly}
+            {t("Обход DPI только для игровых серверов — YouTube, Discord и сайты zapret не трогает.", "DPI bypass for game servers only — zapret leaves YouTube, Discord and websites alone.")}
           {:else if vpnConnected}
             {t("Сейчас работает только VPN. «Гибрид» добавит zapret для YouTube и Discord, не отключая VPN.", "Only the VPN is running now. Hybrid adds zapret for YouTube and Discord without turning off the VPN.")}
           {:else}
@@ -130,7 +132,9 @@
   <div class="last">
     <span class="caption">
       {#if check.last}
-        {t(`Проверка ${ago(check.last.at)}: ${check.last.check.passed} из ${check.last.check.max}`, `Checked ${ago(check.last.at)}: ${check.last.check.passed} of ${check.last.check.max}`)}
+        {check.last.check.kind === "games"
+          ? t(`Проверка игр ${ago(check.last.at)}: ${check.last.check.passed} из ${check.last.check.max}`, `Games checked ${ago(check.last.at)}: ${check.last.check.passed} of ${check.last.check.max}`)
+          : t(`Проверка ${ago(check.last.at)}: ${check.last.check.passed} из ${check.last.check.max}`, `Checked ${ago(check.last.at)}: ${check.last.check.passed} of ${check.last.check.max}`)}
         {#if check.last.strategy}{t(`со стратегией ${strategyTitle(check.last.strategy)}`, `with strategy ${strategyTitle(check.last.strategy)}`)}{:else}{t("без zapret", "without zapret")}{/if}
       {:else}
         {t("Ещё не проверялось", "Not checked yet")}
@@ -183,12 +187,14 @@
               {/each}
             </tr>
           {/each}
-          <tr>
-            <th scope="row">{t("Загрузка больше 32 КБ", "Download over 32 KB")}</th>
-            <td colspan="2" class={shownCheck.download ? "ok" : "fail"}>
-              {shownCheck.download ? t("без обрыва", "no drop") : t("обрыв — похоже на заморозку DPI", "dropped — looks like DPI throttling")}
-            </td>
-          </tr>
+          {#each shownCheck.downloads as dl (dl.name)}
+            <tr>
+              <th scope="row">{dl.name}</th>
+              <td colspan="2" class={dl.ok ? "ok" : "fail"}>
+                {dl.ok ? t("загрузка больше 32 КБ без обрыва", "download over 32 KB, no drop") : t("обрыв загрузки — похоже на заморозку DPI", "download dropped — looks like DPI throttling")}
+              </td>
+            </tr>
+          {/each}
         </tbody>
       </table>
     </div>

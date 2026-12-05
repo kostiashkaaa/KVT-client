@@ -263,7 +263,7 @@ pub(crate) fn build_plan(state: &AppState) -> Result<Plan, ConnectionError> {
         // задан именем и разрешился иначе, чем у ядра, рукопожатие VPN всё равно попало
         // бы под стратегию, когда SNI совпадает с доменом из списков zapret.
         zapret: (mode == "hybrid").then(|| {
-            let mut z = choice.zapret.plan(network.as_deref());
+            let mut z = choice.zapret.for_hybrid().plan(network.as_deref());
             if let Some(sni) = sni.clone() {
                 if !z.exclude_domains.contains(&sni) {
                     z.exclude_domains.push(sni);

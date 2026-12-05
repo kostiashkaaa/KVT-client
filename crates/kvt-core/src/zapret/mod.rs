@@ -22,7 +22,10 @@ mod tests;
 mod youtube_ws;
 
 pub use bat::parse_bat;
-pub use lists::{user_lists, valid_domain, UserLists, EMPTY_HOSTLIST, EMPTY_IPSET};
+pub use lists::{
+    user_lists, valid_address, valid_domain, valid_game_host, UserLists, EMPTY_HOSTLIST,
+    EMPTY_IPSET, MAX_GAME_HOSTS,
+};
 pub use release::{
     archive_url, binary_known, lua_known, lua_scripts, newer, parse_release, parse_releases,
     valid_version, Release, ReleaseError, ARCHIVE_SHA256, BINARIES, BINARY_HASHES, ENGINE_MAJOR,

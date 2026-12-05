@@ -1,5 +1,5 @@
-//! Проверка zapret: цели Flowseal (Discord, YouTube) по TLS 1.2 и 1.3 и загрузка
-//! больше 32 КБ, чтобы поймать заморозку после первых 16–20 КБ.
+//! Проверка zapret: цели (`targets`: Discord и YouTube или игровые платформы) по TLS 1.2
+//! и 1.3 и загрузки больше 32 КБ, чтобы поймать заморозку после первых 16–20 КБ.
 
 use super::*;
 
@@ -62,20 +62,20 @@ pub(super) fn log_check(url: &str, ok: bool, start: Instant, detail: &str) {
 }
 
 /// Загрузка проходит дальше окна заморозки (16–20 КБ).
-pub(super) async fn downloads(client: &reqwest::Client) -> bool {
+pub(super) async fn download_check(client: &reqwest::Client, url: &str) -> bool {
     let start = Instant::now();
-    let ok = download_passes(client).await;
+    let ok = download_passes(client, url).await;
     let detail = if ok {
         kvt_core::i18n::tr("загрузка прошла", "download passed")
     } else {
         kvt_core::i18n::tr("загрузка оборвалась", "download dropped")
     };
-    log_check(DOWNLOAD, ok, start, detail);
+    log_check(url, ok, start, detail);
     ok
 }
 
-pub(super) async fn download_passes(client: &reqwest::Client) -> bool {
-    let Ok(mut response) = client.get(DOWNLOAD).send().await else {
+pub(super) async fn download_passes(client: &reqwest::Client, url: &str) -> bool {
+    let Ok(mut response) = client.get(url).send().await else {
         return false;
     };
     let mut bytes = 0u64;
@@ -105,10 +105,18 @@ pub struct TargetCheck {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Check {
-    pub targets: Vec<TargetCheck>,
+pub struct DownloadCheck {
+    pub name: &'static str,
     /// Загрузка больше 32 КБ прошла без обрыва.
-    pub download: bool,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    pub kind: CheckKind,
+    pub targets: Vec<TargetCheck>,
+    pub downloads: Vec<DownloadCheck>,
     pub passed: u32,
     pub max: u32,
     /// Суммарная задержка успешных проверок — для выбора между равными.
@@ -127,31 +135,47 @@ impl Check {
 }
 
 /// Все проверки параллельно: около 6 секунд.
-pub async fn measure() -> Check {
-    let (Ok(modern), Ok(tls12)) = (client(false), client(true)) else {
-        return Check {
-            targets: Vec::new(),
-            download: false,
-            passed: 0,
-            max: MAX_SCORE,
-            latency_ms: 0,
-        };
-    };
-    let mut set = tokio::task::JoinSet::new();
-    for (i, (_, _, url)) in TARGETS.iter().enumerate() {
-        for (legacy, c) in [(false, modern.clone()), (true, tls12.clone())] {
-            set.spawn(async move { (i, legacy, reachable(&c, url).await) });
-        }
-    }
-    let download = tokio::spawn(async move { downloads(&modern).await });
-    let mut targets: Vec<TargetCheck> = TARGETS
+pub async fn measure(kind: CheckKind) -> Check {
+    let name =
+        |(ru, en, _): &(&'static str, &'static str, &'static str)| kvt_core::i18n::tr(ru, en);
+    let mut targets: Vec<TargetCheck> = kind
+        .targets()
         .iter()
-        .map(|(ru, en, _)| TargetCheck {
-            name: kvt_core::i18n::tr(ru, en),
+        .map(|t| TargetCheck {
+            name: name(t),
             tls13: None,
             tls12: None,
         })
         .collect();
+    let mut downloads: Vec<DownloadCheck> = kind
+        .downloads()
+        .iter()
+        .map(|t| DownloadCheck {
+            name: name(t),
+            ok: false,
+        })
+        .collect();
+    let (Ok(modern), Ok(tls12)) = (client(false), client(true)) else {
+        return Check {
+            kind,
+            targets,
+            downloads,
+            passed: 0,
+            max: kind.max(),
+            latency_ms: 0,
+        };
+    };
+    let mut set = tokio::task::JoinSet::new();
+    for (i, (_, _, url)) in kind.targets().iter().enumerate() {
+        for (legacy, c) in [(false, modern.clone()), (true, tls12.clone())] {
+            set.spawn(async move { (i, legacy, reachable(&c, url).await) });
+        }
+    }
+    let mut loads = tokio::task::JoinSet::new();
+    for (i, (_, _, url)) in kind.downloads().iter().enumerate() {
+        let c = modern.clone();
+        loads.spawn(async move { (i, download_check(&c, url).await) });
+    }
     while let Some(Ok((i, legacy, ms))) = set.join_next().await {
         if legacy {
             targets[i].tls12 = ms;
@@ -159,18 +183,22 @@ pub async fn measure() -> Check {
             targets[i].tls13 = ms;
         }
     }
-    let download = download.await.unwrap_or(false);
+    while let Some(Ok((i, ok))) = loads.join_next().await {
+        downloads[i].ok = ok;
+    }
     let ok: Vec<u64> = targets
         .iter()
         .flat_map(|t| [t.tls13, t.tls12])
         .flatten()
         .collect();
+    let loaded = downloads.iter().filter(|d| d.ok).count() as u32;
     Check {
-        passed: ok.len() as u32 + u32::from(download),
+        kind,
+        passed: ok.len() as u32 + loaded,
         latency_ms: ok.iter().sum(),
         targets,
-        download,
-        max: MAX_SCORE,
+        downloads,
+        max: kind.max(),
     }
 }
 
@@ -190,8 +218,12 @@ pub(super) async fn running_strategy(state: &AppState) -> Option<String> {
         ServiceStatus::Zapret { strategy } => Some(strategy),
         ServiceStatus::Connected { .. } => {
             let choice = state.choice.lock().ok()?.clone();
-            (choice.mode.as_deref() == Some("hybrid"))
-                .then(|| choice.zapret.strategy_for(network_key(state).as_deref()))
+            (choice.mode.as_deref() == Some("hybrid")).then(|| {
+                choice
+                    .zapret
+                    .for_hybrid()
+                    .strategy_for(network_key(state).as_deref())
+            })
         }
         _ => None,
     }
@@ -200,10 +232,26 @@ pub(super) async fn running_strategy(state: &AppState) -> Option<String> {
 pub(super) async fn check_now(app: &AppHandle) -> CheckRecord {
     let state = app.state::<AppState>();
     let strategy = running_strategy(&state).await;
+    let (kind, hybrid) = state
+        .choice
+        .lock()
+        .map(|c| (c.zapret.check_kind(), c.mode.as_deref() == Some("hybrid")))
+        .unwrap_or_default();
+    // В работающем «Гибриде» zapret обходит только YouTube и Discord — их и проверяем.
+    let hybrid_running = hybrid
+        && matches!(
+            query_status().await.ok().flatten(),
+            Some(ServiceStatus::Connected { .. })
+        );
+    let kind = if hybrid_running {
+        CheckKind::Services
+    } else {
+        kind
+    };
     let record = CheckRecord {
         at: now_unix(),
         strategy,
-        check: measure().await,
+        check: measure(kind).await,
     };
     if let Ok(mut last) = state.zapret_last.lock() {
         *last = Some(record.clone());
@@ -212,7 +260,8 @@ pub(super) async fn check_now(app: &AppHandle) -> CheckRecord {
     record
 }
 
-/// «Проверить сейчас»: открываются ли Discord и YouTube с текущими настройками.
+/// «Проверить сейчас»: открываются ли Discord и YouTube (в режиме «Только для игр» —
+/// игровые платформы и хостинги) с текущими настройками.
 #[tauri::command]
 pub async fn zapret_check(
     app: AppHandle,

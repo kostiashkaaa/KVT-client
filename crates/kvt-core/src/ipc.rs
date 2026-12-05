@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\kvt-service";
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 /// Сколько адресов можно пингнуть одной командой `Ping`.
 pub const MAX_PING_TARGETS: usize = 1024;
 /// Сколько адресов служба пингует за `PING_WINDOW`: на «Проверить» всех серверов
@@ -164,9 +164,16 @@ pub struct ZapretPlan {
     /// Домены, которые zapret не трогает.
     #[serde(default)]
     pub exclude_domains: Vec<String>,
-    /// Обход по IP-списку Flowseal (`ipset-all`), а не только по доменам.
+    /// Обход по IP-списку Flowseal (`ipset-all`), а не только по доменам. Игровому
+    /// фильтру список нужен всегда: его профили выбирают трафик только по нему.
     #[serde(default)]
     pub ipset: bool,
+    /// «Только для игр»: winws2 трогает лишь профили по IP-списку (`zapret::render`).
+    #[serde(default)]
+    pub games_only: bool,
+    /// Свои адреса серверов игр (домены или IP/подсети) — дописываются в IP-список.
+    #[serde(default)]
+    pub game_hosts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
