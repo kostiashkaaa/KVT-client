@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "../lib/i18n";
+  import { radioKeys } from "../lib/a11y";
   import Icon, { type IconName } from "../lib/Icon.svelte";
   import type { Mode } from "../lib/api";
   import { modeHint } from "../lib/statusView";
@@ -19,7 +20,7 @@
 </script>
 
 <!-- Режимы — крупные плитки, как переключатели в быстрых настройках Windows. -->
-<div class="tiles" role="radiogroup" aria-label={t("Режим работы", "Mode")}>
+<div class="tiles" role="radiogroup" tabindex="-1" aria-label={t("Режим работы", "Mode")} onkeydown={radioKeys}>
   {#each modes as m (m.id)}
     <button
       role="radio"

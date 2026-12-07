@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "./i18n";
+  import { radioKeys } from "./a11y";
   import type { Mode } from "./api";
   import { choice } from "./choiceStore.svelte";
   import { conn, connect, isActive } from "./connectionStore.svelte";
@@ -68,7 +69,7 @@
     </div>
   {:else if step === 2}
     <h2 id="onboarding-title">{t("Выберите режим", "Choose a mode")}</h2>
-    <div class="modes" role="radiogroup" aria-label={t("Режим работы", "Mode")}>
+    <div class="modes" role="radiogroup" tabindex="-1" aria-label={t("Режим работы", "Mode")} onkeydown={radioKeys}>
       {#each modes as m (m.id)}
         <button
           class="mode"
