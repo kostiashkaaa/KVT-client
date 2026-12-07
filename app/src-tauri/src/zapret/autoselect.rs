@@ -51,17 +51,25 @@ pub async fn zapret_autoselect(
     Ok(autoselect(&app, &state).await?)
 }
 
+/// Можно ли начать подбор при этом состоянии службы. Подключённый VPN водил бы
+/// проверки через туннель, а идущее подключение отменила бы первая же команда
+/// «Отключить» (базовая проверка идёт без zapret) — VPN тогда не встал бы
+/// вопреки пользователю.
+fn pickable(status: Option<&ServiceStatus>) -> Result<(), ZapretError> {
+    match status {
+        None => Err(ZapretError::NoService),
+        Some(ServiceStatus::Connected { .. }) => Err(ZapretError::VpnConnected),
+        Some(ServiceStatus::Connecting) => Err(ZapretError::Connecting),
+        Some(_) => Ok(()),
+    }
+}
+
 pub(super) async fn autoselect(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<PickResult, ZapretError> {
     let before = status().await?;
-    if matches!(before, Some(ServiceStatus::Connected { .. })) {
-        return Err(ZapretError::VpnConnected);
-    }
-    if before.is_none() {
-        return Err(ZapretError::NoService);
-    }
+    pickable(before.as_ref())?;
     if state.zapret_picking.swap(true, Ordering::SeqCst) {
         return Err(ZapretError::AlreadyPicking);
     }
@@ -112,6 +120,11 @@ pub(super) async fn pick(
         );
     };
 
+    // Пользователь мог нажать «Подключить», пока собирались стратегии: «Отключить»
+    // ниже отменил бы его запуск, и VPN не встал бы вопреки пользователю.
+    if acted() {
+        return Err(ZapretError::Interrupted);
+    }
     // Без zapret: если всё и так открывается, подбирать нечего.
     let _ = call(Request::Disconnect).await;
     progress(0, tr("Без zapret", "Without zapret").into(), None);
@@ -219,4 +232,32 @@ pub(super) async fn pick(
         cancelled,
         tried,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kvt_core::core_select::CoreKind;
+
+    /// Подбор не проверяет сайты через подключённый VPN и не отменяет идущее
+    /// подключение пользователя: оба состояния отвергаются до первой команды службе.
+    #[test]
+    fn busy_service_rejects_the_pick() {
+        assert!(matches!(pickable(None), Err(ZapretError::NoService)));
+        assert!(matches!(
+            pickable(Some(&ServiceStatus::Connected {
+                core: CoreKind::Xray
+            })),
+            Err(ZapretError::VpnConnected)
+        ));
+        assert!(matches!(
+            pickable(Some(&ServiceStatus::Connecting)),
+            Err(ZapretError::Connecting)
+        ));
+        assert_eq!(pickable(Some(&ServiceStatus::Disconnected)), Ok(()));
+        assert!(pickable(Some(&ServiceStatus::Zapret {
+            strategy: "general".into()
+        }))
+        .is_ok());
+    }
 }

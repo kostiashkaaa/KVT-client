@@ -27,6 +27,15 @@ pub enum ZapretError {
         )
     )]
     VpnConnected,
+    /// Идёт подключение: подбор отменил бы его первой же командой «Отключить».
+    #[error(
+        "{}",
+        tr(
+            "Идёт подключение — дождитесь его конца.",
+            "A connection is in progress — wait for it to finish.",
+        )
+    )]
+    Connecting,
     /// Повторный «Подобрать», пока идёт подбор.
     #[error("{}", tr("Подбор уже идёт", "Picking is already running"))]
     AlreadyPicking,
