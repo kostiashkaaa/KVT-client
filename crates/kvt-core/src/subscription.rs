@@ -3,6 +3,7 @@
 
 use crate::parser::decode_base64_lenient;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::time::Duration;
 
 /// Чаще раза в час подписку не обновляем, даже если провайдер просит.
@@ -390,6 +391,9 @@ pub fn split_input(input: &str) -> SplitInput {
         };
     }
     let mut urls: Vec<String> = Vec::new();
+    // Уникальность — множеством, а не поиском по списку: вставка бывает огромной,
+    // и сравнение с каждым уже найденным адресом подвесило бы разбор.
+    let mut unique: HashSet<String> = HashSet::new();
     let mut keys: Vec<&str> = Vec::new();
     for line in trimmed.lines().map(str::trim).filter(|l| !l.is_empty()) {
         // Ссылка на сервер занимает строку целиком: в названии после `#` бывают пробелы.
@@ -402,16 +406,20 @@ pub fn split_input(input: &str) -> SplitInput {
             keys.push(&line[at..]);
         }
         for token in line.split_whitespace() {
+            // Дальше адресов не собираем: лимит вставки уже исчерпан.
+            if urls.len() >= MAX_INPUT_URLS {
+                break;
+            }
             const QUOTES: &str = "\"'«»<>()[]{}`";
             let token = token
                 .trim_start_matches(|c: char| QUOTES.contains(c))
                 .trim_end_matches(|c: char| QUOTES.contains(c) || ".,;!?:".contains(c));
-            if is_subscription_address(token) && !urls.iter().any(|u| u == token) {
-                urls.push(token.to_owned());
+            let token = token.to_owned();
+            if is_subscription_address(&token) && unique.insert(token.clone()) {
+                urls.push(token);
             }
         }
     }
-    urls.truncate(MAX_INPUT_URLS);
     // Ни одного адреса подписки — вставка как есть (её разберёт парсер ключей).
     let rest = if urls.is_empty() {
         trimmed.to_owned()
@@ -546,6 +554,18 @@ PrivateKey = x
             let got = split_input(input);
             assert!(got.urls.len() <= MAX_INPUT_URLS);
         }
+    }
+
+    /// Много разных адресов: берётся не больше лимита, в порядке вставки.
+    #[test]
+    fn many_unique_urls_are_capped() {
+        let many: String = (0..300)
+            .map(|i| format!("https://u{i}.example.com/a\n"))
+            .collect();
+        let got = split_input(&many);
+        assert_eq!(got.urls.len(), MAX_INPUT_URLS);
+        assert_eq!(got.urls[0], "https://u0.example.com/a");
+        assert!(got.rest.is_empty());
     }
 
     #[test]
