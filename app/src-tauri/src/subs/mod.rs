@@ -160,11 +160,16 @@ async fn add_url(state: &AppState, raw: &str, patient: bool) -> Result<Added, Su
     } else {
         fetch::acquire(&state.governor, host)?;
     }
-    // Та же ссылка второй раз — с настройками прежней подписки.
-    let plan = Plan::of(state, |s| {
+    // Та же ссылка второй раз — с настройками прежней подписки, включая клиента,
+    // которым она уже загружалась (иначе очередь клиентов начиналась бы заново).
+    // Метки версии не нужны: «добавить» приносит тело целиком, как «Обновить»
+    // (`fetch` ответ 304 не принимает).
+    let mut plan = Plan::of(state, |s| {
         s.url.as_ref().map(Secret::expose) == Some(url.as_str())
     })?;
-    let fetched = fetch::fetch(&url, &plan.hints(host, None)?.hints(&state.governor)).await?;
+    plan.validators = None;
+    let request = plan.hints(host, plan.agent.as_deref())?;
+    let fetched = fetch::fetch(&url, &request.hints(&state.governor)).await?;
     ensure_servers(&fetched.body)?;
     let body = fetched.body.clone();
     let id = with_store(state, |s| {

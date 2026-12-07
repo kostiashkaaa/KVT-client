@@ -76,8 +76,12 @@ pub(super) struct Plan {
     options: SubOptions,
     own_hwid: Option<Secret>,
     hwid_asked: bool,
-    agent: Option<String>,
-    validators: Option<Validators>,
+    /// Клиент, под которым провайдер отдал серверы (с него начнёт повторное
+    /// добавление той же ссылки).
+    pub(super) agent: Option<String>,
+    /// Метки версии сохранённого тела. Повторное добавление их сбрасывает:
+    /// «добавить» приносит тело целиком.
+    pub(super) validators: Option<Validators>,
     empty_body: bool,
     dir: Option<PathBuf>,
 }
