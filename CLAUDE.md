@@ -115,6 +115,9 @@ kill switch. Rust (Tauri 2) + Svelte 5. Сборка, запуск службы,
 - PowerShell портит UTF-8 без BOM: `Get-Content` читает кириллицу как CP1251, и запись
   назад (`WriteAllLines` и подобное) оставляет двойную кодировку. Правки файлов — только
   инструментами редактирования, PowerShell — для команд сборки.
+- Прогон cargo с `2>&1 | Select-Object/-String` в PowerShell даёт ложный «код выхода 1»
+  (stderr-прогресс оборачивается в NativeCommandError): вывод сохраняй в файл
+  (`| Out-File`), а код смотри в `$LASTEXITCODE`.
 
 ## Порядок работы
 
