@@ -450,14 +450,20 @@ async fn locked(ctx: &Context, request: Request) -> Response {
         tracing::warn!("команда под блокировкой отклонена: владелец сеанса сменился");
         return access::refusal();
     }
+    if starts {
+        // SID включившего — до запуска: отметка kill switch создаётся уже с ним
+        // (`mark_kill_switch`), без окна, где отметка стоит, а хозяина в ней нет.
+        guard.set_start_owner(&ctx.user.sid);
+    }
     let response = if starts {
         handler::handle_or_cancel(&mut guard, request, cancelled).await
     } else {
         handler::handle(&mut guard, request).await
     };
     if starts {
-        // SID включившего — в отметку kill switch, если она встала: после сбоя
-        // службы (`restore_kill_switch`) закрытым интернетом управляет включивший.
+        // Страховка: SID включившего уже записан в отметку при её создании
+        // (`set_start_owner` → `mark_kill_switch`); повторная запись тем же SID
+        // закрывает отметку, доставшуюся от прежнего включения.
         ctx.shared.mark_kill_switch_owner(&ctx.user.sid);
     }
     set_snapshot(&ctx.snapshot, guard.status_response());

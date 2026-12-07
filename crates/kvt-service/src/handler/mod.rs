@@ -44,18 +44,28 @@ impl State {
             None => self.supervisor.handle_issue(reconnect).await,
         };
         if let Some(mut reason) = reason {
-            if self.supervisor.kill_switch_active() {
+            let blocked = self.supervisor.kill_switch_active();
+            if blocked {
                 reason.push_str(kvt_core::i18n::tr(
                     " Kill switch держит интернет закрытым — нажмите «Отключить» или подключитесь заново.",
                     " The kill switch is keeping the internet blocked — press “Disconnect” or connect again.",
                 ));
             }
-            self.status = ServiceStatus::Failed {
-                reason,
-                blocked: self.supervisor.kill_switch_active(),
-            };
-            self.session = None;
+            self.failed(reason, blocked);
         }
+    }
+
+    /// Сеанс кончился ошибкой: статус `Failed`, сеанс закрыт. Без kill switch
+    /// журнал сеанса стирается: такой статус `access::busy` считает свободным, и
+    /// хосты VPN-серверов из журнала мог бы прочитать любой локальный пользователь
+    /// (`NetLog`). С kill switch интернет закрыт, статус «занят» — владелец ищет
+    /// причину в журнале, и сотрёт его обычное «Отключить» (`abort`/`Disconnect`).
+    fn failed(&mut self, reason: String, blocked: bool) {
+        if !blocked {
+            kvt_core::netlog::clear();
+        }
+        self.status = ServiceStatus::Failed { reason, blocked };
+        self.session = None;
     }
 
     /// Работает VPN или zapret (или идёт переподключение) — сеанс продолжается.
@@ -125,6 +135,13 @@ impl State {
     /// Ядро сообщило об ошибке, после которой положено переподключиться.
     pub fn reconnect_pending(&self) -> bool {
         self.supervisor.reconnect_pending()
+    }
+
+    /// SID пользователя Windows, начавшего запуск: его supervisor запишет в
+    /// отметку kill switch в момент создания — если служба упадёт во время
+    /// запуска, восстановленным kill switch сможет управлять только включивший.
+    pub fn set_start_owner(&mut self, sid: &str) {
+        self.supervisor.set_start_owner(sid);
     }
 
     /// Закрыть адреса, открытые тестовому ядру, если их срок вышел: вызывается и
@@ -417,11 +434,8 @@ async fn connect(state: &mut State, plan: &ConnectPlan) -> Response {
         Err(e) => {
             let message = e.to_string();
             tracing::warn!(%message, "подключение не удалось");
-            state.status = ServiceStatus::Failed {
-                reason: message.clone(),
-                blocked: state.supervisor.kill_switch_active(),
-            };
-            state.session = None;
+            let blocked = state.supervisor.kill_switch_active();
+            state.failed(message.clone(), blocked);
             Response::Error { message }
         }
     }
@@ -521,6 +535,36 @@ mod tests {
                 core: String::new()
             }
         );
+
+        // Журнал службы пуст, строки ядра не влезают — ужимается ядро.
+        let big_core = "ядро\n".repeat(kvt_core::ipc::MAX_FRAME_LEN / "ядро\n".len() * 2);
+        let full_core_len = big_core.len() + "последняя\n".len();
+        let response = fit_service_log(String::new(), big_core + "последняя\n");
+        assert!(kvt_core::ipc::encode(&response).is_ok());
+        let Response::ServiceLog { log, core } = response else {
+            panic!("ожидался ServiceLog")
+        };
+        assert!(log.is_empty(), "журнал службы пуст — он и остаётся пустым");
+        assert!(core.ends_with("последняя\n") && core.len() < full_core_len);
+    }
+
+    /// Обрезка старой половины текста: до начала строки после середины; строк
+    /// после середины нет — текст уходит целиком.
+    #[test]
+    fn drop_older_half_cuts_from_line_boundary() {
+        let mut empty = String::new();
+        drop_older_half(&mut empty);
+        assert!(empty.is_empty());
+
+        // Ни одного перевода строки после середины — резать не по чему.
+        let mut solid = "abcdef".repeat(100);
+        drop_older_half(&mut solid);
+        assert!(solid.is_empty(), "нет границ строк — уходит всё");
+
+        // Граница — перевод строки сразу после середины.
+        let mut text = format!("{}\nx\n{}", "a".repeat(100), "b".repeat(100));
+        drop_older_half(&mut text);
+        assert_eq!(text, "b".repeat(100), "обрезано до строки после середины");
     }
 
     /// «Отключить» во время переподключения по ошибке: всё остановлено.
@@ -610,6 +654,78 @@ mod tests {
         let mut st = state();
         let resp = handle(&mut st, Request::Connect(Box::new(plan))).await;
         assert!(matches!(resp, Response::Error { .. }), "{resp:?}");
+        assert_eq!(st.status, ServiceStatus::Disconnected);
+    }
+
+    /// Сеанс кончился ошибкой без kill switch — журнал сеанса стирается:
+    /// статус `Failed { blocked: false }` `access::busy` считает свободным, и
+    /// без стирания хосты серверов из журнала (`net::server_ips`) читал бы
+    /// любой локальный пользователь. С kill switch журнал живёт: интернет
+    /// закрыт, статус «занят», владелец ищет причину — сотрёт «Отключить».
+    #[tokio::test]
+    async fn failed_without_kill_switch_clears_session_log() {
+        let record = || {
+            kvt_core::netlog::record(kvt_core::netlog::Event::new(
+                kvt_core::netlog::Origin::Service,
+                kvt_core::netlog::Purpose::Dns,
+                "vpn.example.com",
+                kvt_core::netlog::Route::Direct,
+                kvt_core::netlog::Outcome::Ok,
+            ));
+        };
+        let mut st = state();
+        record();
+        st.failed("адаптер не поднялся".into(), false);
+        assert!(matches!(
+            st.status,
+            ServiceStatus::Failed { blocked: false, .. }
+        ));
+        assert!(
+            kvt_core::netlog::snapshot().is_empty(),
+            "журнал сеанса должен быть стёрт"
+        );
+
+        record();
+        st.failed("адаптер не поднялся".into(), true);
+        assert!(
+            !kvt_core::netlog::snapshot().is_empty(),
+            "при kill switch журнал остаётся для владельца"
+        );
+        kvt_core::netlog::clear();
+    }
+
+    /// Гибрид: план zapret внутри `Connect` проверяется так же, как отдельный
+    /// режим, — путь в стратегии отвергается до запуска чего-либо.
+    #[tokio::test]
+    async fn connect_with_bad_zapret_plan_is_rejected() {
+        let Entry::Server(server) = parse_uri("trojan://p@vpn.example.com:443").expect("ссылка")
+        else {
+            panic!("ожидался сервер")
+        };
+        let plan = ConnectPlan {
+            core: CoreKind::Xray,
+            server: *server,
+            routing: RoutingPlan::new(Action::Proxy),
+            kill_switch: false,
+            dns: Default::default(),
+            zapret: Some(ZapretPlan {
+                strategy: r"..\..\evil".into(),
+                game_filter: Default::default(),
+                tcp_timestamps: false,
+                youtube_ws: Default::default(),
+                domains: vec![],
+                exclude_domains: vec![],
+                ipset: false,
+                games_only: false,
+                game_hosts: vec![],
+            }),
+        };
+        let mut st = state();
+        let Response::Error { message } = handle(&mut st, Request::Connect(Box::new(plan))).await
+        else {
+            panic!("ожидалась ошибка")
+        };
+        assert!(message.contains("стратеги"), "{message}");
         assert_eq!(st.status, ServiceStatus::Disconnected);
     }
 

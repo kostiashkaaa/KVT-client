@@ -119,11 +119,8 @@ pub(super) async fn start_zapret(state: &mut State, plan: &ZapretPlan) -> Respon
         }
         Err(e) => {
             let message = e.to_string();
-            state.status = ServiceStatus::Failed {
-                reason: message.clone(),
-                blocked: state.supervisor.kill_switch_active(),
-            };
-            state.session = None;
+            let blocked = state.supervisor.kill_switch_active();
+            state.failed(message.clone(), blocked);
             Response::Error { message }
         }
     }

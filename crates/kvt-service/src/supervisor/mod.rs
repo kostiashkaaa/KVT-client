@@ -88,11 +88,24 @@ impl Shared {
     /// Дописать SID владельца в отметку kill switch, если она стоит: после сбоя
     /// службы (`restore_kill_switch`) закрытым интернетом управляет включивший.
     /// Отметки нет — ничего не писать: её появление включило бы kill switch после
-    /// падения без него.
+    /// падения без него. Открывается без права создания: отметку могли стереть
+    /// между проверкой и записью (остановка службы не ждёт блокировки состояния),
+    /// и новая включила бы kill switch там, где его не было.
     pub fn mark_kill_switch_owner(&self, sid: &str) {
+        use std::io::Write as _;
         let marker = self.paths.run.join(KILL_SWITCH_MARKER);
-        if std::fs::metadata(&marker).is_ok() {
-            if let Err(e) = std::fs::write(&marker, sid) {
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&marker)
+            .and_then(|mut file| {
+                file.write_all(sid.as_bytes())
+                    .map_err(std::io::Error::other)
+            });
+        // `NotFound` — отметку уже стёрли («Отключить», остановка): SID не нужен,
+        // и новой записи быть не должно.
+        if let Err(e) = written {
+            if e.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(error = %e, "SID владельца kill switch не записан");
             }
         }
@@ -149,6 +162,10 @@ pub struct Supervisor {
     /// SID пользователя, чей kill switch восстановлен после сбоя службы
     /// (`restore_kill_switch`): управлять закрытым интернетом может он.
     restored_owner: Option<String>,
+    /// SID пользователя Windows, начавшего текущий запуск: попадает в отметку
+    /// kill switch в момент её создания, чтобы сбой службы во время запуска не
+    /// оставил восстановленный kill switch без хозяина.
+    start_owner: Option<String>,
 }
 
 /// Код правила из `presets/core-errors.json`: ядро не может задать адаптеру IPv6.
@@ -171,7 +188,16 @@ impl Supervisor {
             retry_after_exit: false,
             probe_until: None,
             restored_owner: None,
+            start_owner: None,
         }
+    }
+
+    /// SID пользователя Windows, начинающего подключение или zapret: его
+    /// `mark_kill_switch` запишет в отметку kill switch при создании — не должно
+    /// быть окна, где отметка уже стоит, а включившего в ней нет (сбой службы в
+    /// это окно — и закрытым интернетом управлял бы любой пользователь).
+    pub fn set_start_owner(&mut self, sid: &str) {
+        self.start_owner = Some(sid.to_owned());
     }
 
     /// SID пользователя, чей kill switch восстановлен после сбоя службы, — для
@@ -665,6 +691,43 @@ mod tests {
         sup.stop().await;
         assert!(!sup.reconnect_pending());
         assert_eq!(sup.handle_issue(true).await, None);
+    }
+
+    /// Отметка kill switch создаётся сразу с SID включившего: не должно быть
+    /// окна, где отметка уже стоит, а хозяина в ней нет — запуск идёт десятки
+    /// секунд, сбой службы в это окно, и восстановленным kill switch управлял
+    /// бы любой локальный пользователь.
+    #[tokio::test]
+    async fn kill_switch_marker_is_created_with_owner_sid() {
+        let tmp = std::env::temp_dir().join("kvt-supervisor-marker-test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mut sup = Supervisor::new(Paths {
+            cores: tmp.clone(),
+            rules: tmp.clone(),
+            run: tmp.clone(),
+            zapret: tmp.clone(),
+            zapret_lists: tmp.clone(),
+            zapret_update: tmp.clone(),
+        });
+        sup.set_start_owner("S-1-5-21-1");
+        sup.mark_kill_switch(true);
+        let marker = tmp.join(KILL_SWITCH_MARKER);
+        assert_eq!(
+            std::fs::read_to_string(&marker).unwrap_or_default().trim(),
+            "S-1-5-21-1",
+            "SID — в момент создания отметки, не после запуска"
+        );
+        // Переподключение (отметка уже есть) не стирает SID.
+        sup.mark_kill_switch(true);
+        assert_eq!(
+            std::fs::read_to_string(&marker).unwrap_or_default().trim(),
+            "S-1-5-21-1"
+        );
+        // «Отключить» стирает отметку вместе с сеансом.
+        sup.stop().await;
+        assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// pid winws для команд без блокировки: нет winws — нет pid.

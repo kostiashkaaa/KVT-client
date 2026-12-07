@@ -180,6 +180,21 @@ mod tests {
         assert!(Owner::default().admit(&bob, &blocked, &Request::Disconnect));
     }
 
+    /// Ошибка без kill switch освобождает службу: к этому моменту журнал сеанса
+    /// уже стёрт (`handler::State::failed`), поэтому `NetLog` открыт обоим —
+    /// хостов VPN-серверов в нём нет.
+    #[test]
+    fn failed_without_kill_switch_lets_anyone_read() {
+        let owner = Owner::default();
+        let (alice, bob) = (user("S-1-5-21-1", false), user("S-1-5-21-2", false));
+        let failed = ServiceStatus::Failed {
+            reason: String::new(),
+            blocked: false,
+        };
+        assert!(owner.admit(&bob, &failed, &Request::NetLog));
+        assert!(owner.admit(&alice, &failed, &Request::NetLog));
+    }
+
     /// После перезапуска службы (сбой с kill switch) владельцем остаётся тот, кто
     /// его включил: SID восстановлен из отметки kill switch (С-2 аудита).
     #[test]

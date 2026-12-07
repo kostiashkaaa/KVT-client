@@ -91,13 +91,16 @@ impl Supervisor {
     pub(super) fn mark_kill_switch(&self, on: bool) {
         let marker = self.paths.run.join(KILL_SWITCH_MARKER);
         let result = if on {
-            // Отметка уже есть (переподключение, откат) — в ней SID владельца
-            // (`mark_kill_switch_owner`): не стирать, иначе после сбоя службы
-            // закрытым интернетом смог бы управлять любой пользователь.
+            // Отметка уже есть (переподключение, откат) — в ней SID включившего
+            // (`start_owner`): не стирать, иначе после сбоя службы закрытым
+            // интернетом смог бы управлять любой пользователь.
             if std::fs::metadata(&marker).is_ok() {
                 Ok(())
             } else {
-                std::fs::write(&marker, b"")
+                // SID — сразу в момент создания: до конца запуска десятки секунд
+                // (DoH, списки, адаптер), и падение службы в этом окне не должно
+                // оставлять отметку без хозяина.
+                std::fs::write(&marker, self.start_owner.as_deref().unwrap_or(""))
             }
         } else {
             match std::fs::remove_file(&marker) {
