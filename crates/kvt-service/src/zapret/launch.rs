@@ -297,7 +297,15 @@ pub async fn start(
             tracing::warn!("zapret: WinDivert занят, повтор после выгрузки драйвера");
             wait_driver_released(DRIVER_TIMEOUT).await;
             tokio::time::sleep(RETRY_PAUSE).await;
-            spawn().await?
+            match spawn().await {
+                // Занят и после ожидания — драйвер держит другая программа: без
+                // сырого вывода winws2 объясняем, что делать.
+                Err(ProcessError::ExitedEarly { last, .. }) if windivert_busy(&last) => {
+                    tracing::warn!("zapret: WinDivert остался занят — его держит другая программа");
+                    return Err(ZapretError::WinDivertBusy);
+                }
+                other => other?,
+            }
         }
         // cygwin1.dll изредка не инициализируется (адрес, который ей нужен, занят) —
         // процесс умирает без вывода. Следующий запуск получает другую раскладку.

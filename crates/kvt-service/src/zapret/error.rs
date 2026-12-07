@@ -49,6 +49,13 @@ pub enum ZapretError {
     List(String, String),
     #[error("{}", tr("им пользуется другая программа", "another app is using it"))]
     DriverInUse,
+    /// Повторный запуск winws2 тоже упёрся в WinDivert: драйвер держит другая
+    /// программа, и ожиданием это не лечится.
+    #[error("{}", tr(
+        "WinDivert занят другой программой — например, античитом игры или чужим обходом блокировок. Закройте её и включите zapret снова.",
+        "WinDivert is busy with another program — for example, a game's anticheat or someone else's bypass. Close it and turn zapret on again.",
+    ))]
+    WinDivertBusy,
     /// Файловая операция или вызов Windows; текст — от системы, без секретов.
     #[error("{0}")]
     Io(String),
@@ -125,5 +132,12 @@ mod tests {
             e.to_string().contains(&ZapretError::NoLists.to_string()),
             "{e}"
         );
+    }
+
+    /// Занятый WinDivert объясняется словами, а не сырым выводом winws2 (1.0.2).
+    #[test]
+    fn windivert_busy_error_says_what_to_do() {
+        let e = ZapretError::WinDivertBusy.to_string();
+        assert!(e.contains("WinDivert") && e.contains("Закройте"), "{e}");
     }
 }
