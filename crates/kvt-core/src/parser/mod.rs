@@ -362,6 +362,54 @@ mod tests {
         );
     }
 
+    /// Список ссылок режется по тому же пределу строк, что и JSON, — с ошибкой
+    /// «разобрана только часть», а не молча (С-10 аудита).
+    #[test]
+    fn link_lists_are_capped_like_lines() {
+        let line = |i: usize| format!("trojan://p@h{i}.example.com:443#s{i}");
+        let body = (0..MAX_SUBSCRIPTION_LINES + 10)
+            .map(line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let c = parse_subscription_body(&body);
+        assert_eq!(c.servers.len(), MAX_SUBSCRIPTION_LINES);
+        assert!(
+            c.errors.iter().any(|(_, e)| *e == ParseError::TooMany),
+            "{:?}",
+            c.errors
+        );
+    }
+
+    /// Подписка из тысяч `.conf` WireGuard не обходит предел строк: режется с той же
+    /// ошибкой, что и список ссылок.
+    #[test]
+    fn wireguard_confs_are_capped_like_lines() {
+        const KEY: &str = "YEocP0XnRPOZ8pZDsCbSDY5vlNwFJCKjR8+Tl5n0DGM=";
+        const PEER: &str = "sRHdS8ss5pR0yWRe7LFSc2iMv5fHgVuOHEv7Hvaw9Qo=";
+        let conf = |i: usize| {
+            format!(
+                "[Interface]\nPrivateKey = {KEY}\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = {PEER}\nEndpoint = 203.0.113.1:{}\nAllowedIPs = 0.0.0.0/0\n",
+                10_000 + i
+            )
+        };
+        let body = (0..MAX_SUBSCRIPTION_LINES + 10)
+            .map(conf)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let c = parse_subscription_body(&body);
+        assert_eq!(c.servers.len(), MAX_SUBSCRIPTION_LINES);
+        assert!(
+            c.errors.iter().any(|(_, e)| *e == ParseError::TooMany),
+            "{:?}",
+            c.errors
+        );
+        // Куски после лимита не разбираются вовсе — адресов сверх предела нет.
+        assert!(c
+            .servers
+            .iter()
+            .all(|s| s.port < 10_000 + MAX_SUBSCRIPTION_LINES as u16));
+    }
+
     #[test]
     fn rename_keeps_everything_but_the_name() {
         let renamed = with_name(VLESS_REALITY, "🇳🇱 Дом #2").unwrap();

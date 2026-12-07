@@ -45,8 +45,14 @@ fn parse_chunk(
 
     // `.conf` WireGuard / AmneziaWG: многострочный, поэтому не строка-ссылка; в одной
     // вставке их может быть несколько. Номер «строки» в ошибках — номер конфига.
+    // Тот же предел, что у списка ссылок: подписка из тысяч конфигов — та же «бомба».
     if wireguard::looks_like_conf(text) {
-        for (idx, conf) in wireguard::split_confs(text).iter().enumerate() {
+        let confs = wireguard::split_confs(text);
+        let budget = MAX_SUBSCRIPTION_LINES.saturating_sub(offset);
+        if confs.len() > budget {
+            out.errors.push((offset + 1, ParseError::TooMany));
+        }
+        for (idx, conf) in confs.iter().take(budget).enumerate() {
             let entry = wireguard::parse_conf(conf).map(server_entry);
             add_entry(out, seen, offset + idx + 1, entry);
         }
@@ -93,17 +99,21 @@ fn parse_chunk(
         return 1;
     }
 
+    // Тот же предел и то же сообщение, что у JSON: лишнее не режется молча — иначе
+    // пользователь не узнал бы, что видна только часть подписки.
     let budget = MAX_SUBSCRIPTION_LINES.saturating_sub(offset);
-    let mut count = 0;
+    let total = text.lines().count();
+    if total > budget {
+        out.errors.push((offset + 1, ParseError::TooMany));
+    }
     for (idx, line) in text.lines().enumerate().take(budget) {
-        count = idx + 1;
         let line = line.trim();
         if line.is_empty() || line.starts_with("//") || !line.contains("://") {
             continue;
         }
         add_entry(out, seen, offset + idx + 1, parse_uri(line));
     }
-    count
+    total
 }
 
 /// Вставка для группы «Добавлено вручную» в виде ссылок, по одной на строку:
