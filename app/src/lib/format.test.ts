@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultZapret, formatBytes, formatElapsed, strategyFor, strategyTitle, validGameHost, withStrategy } from "./api";
+import { defaultZapret, formatBytes, formatElapsed, strategyFor, strategyTitle, stripGamePort, validGameHost, withStrategy } from "./api";
 import { count, plural, setLang } from "./i18n";
 import { tidy } from "./typography";
 
@@ -95,6 +95,17 @@ describe("стратегия zapret", () => {
     }
     const bad = ["0.0.0.0/0", "::/0", "1.2.3.256", "1.2.3.4/33", ":::::", "localhost", "-a.com", "a b.com", "x.com/../a", "1.2.3.4\n0.0.0.0/1"];
     for (const b of bad) expect(validGameHost(b), b).toBe(false);
+  });
+
+  it("порт срезается с адреса игры, IPv6 — в скобках", () => {
+    expect(stripGamePort("1.2.3.4:27015")).toBe("1.2.3.4");
+    expect(stripGamePort("eu.game.example:443")).toBe("eu.game.example");
+    expect(stripGamePort("[2001:db8::1]:27015")).toBe("2001:db8::1");
+    expect(stripGamePort("[2001:db8::1]")).toBe("2001:db8::1");
+    // Голый IPv6 не трогается — это не «хост с портом».
+    expect(stripGamePort("2001:db8::1")).toBe("2001:db8::1");
+    expect(stripGamePort("example.com")).toBe("example.com");
+    expect(stripGamePort("1.2.3.4:")).toBe("1.2.3.4:");
   });
 
   it("название без «general»", () => {

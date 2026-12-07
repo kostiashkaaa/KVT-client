@@ -122,6 +122,7 @@ export {
   type DownloadCheck,
   MAX_GAME_HOSTS,
   validGameHost,
+  stripGamePort,
   defaultZapret,
   picksOf,
   withStrategy,

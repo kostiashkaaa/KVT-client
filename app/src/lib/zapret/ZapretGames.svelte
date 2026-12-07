@@ -4,7 +4,7 @@
   // подбор в этом режиме — по игровым платформам и хостингам (Rust, `CheckKind::Games`).
   import { untrack } from "svelte";
   import { t } from "../i18n";
-  import { MAX_GAME_HOSTS, validGameHost, type ZapretChoice } from "../api";
+  import { MAX_GAME_HOSTS, stripGamePort, validGameHost, type ZapretChoice } from "../api";
 
   let { zapret = $bindable(), hybrid }: { zapret: ZapretChoice; hybrid: boolean } = $props();
 
@@ -22,16 +22,11 @@
     });
   });
 
-  /** «1.2.3.4:27015» и «host:port» — порт не нужен, zapret для игр берёт все порты выше 1024. */
-  const withoutPort = (s: string) => {
-    const m = /^([^:]+):\d{1,5}$/.exec(s);
-    return m ? m[1]! : s;
-  };
   const entries = $derived([
     ...new Set(
       text
         .split(/[\s,;]+/)
-        .map((s) => withoutPort(s.trim().toLowerCase()))
+        .map((s) => stripGamePort(s.trim().toLowerCase()))
         .filter(Boolean),
     ),
   ]);

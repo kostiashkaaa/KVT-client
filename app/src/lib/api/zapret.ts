@@ -45,6 +45,13 @@ export function validGameHost(s: string): boolean {
   );
 }
 
+/** «1.2.3.4:27015» и «[2001:db8::1]:27015» — порт не нужен: zapret для игр берёт все
+ *  порты выше 1024, поэтому адрес сохраняется без него. Скобки IPv6 снимаются. */
+export function stripGamePort(s: string): string {
+  const m = /^(\[[^\]]+\]|[^:]+):\d{1,5}$/.exec(s);
+  return (m ? m[1]! : s).replace(/^\[(.+)\]$/, "$1");
+}
+
 export interface ZapretStrategy {
   /** Имя файла стратегии Flowseal без .bat: «general (ALT4)». */
   id: string;
