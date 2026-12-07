@@ -402,13 +402,13 @@ export function formatElapsed(secs: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
-/** 84 МБ, 1,24 ГБ — с запятой, без лишних знаков. */
+/** 84 МБ, 1,24 ГБ — с запятой, без лишних знаков. Меньше килобайта — в байтах. */
 export function formatBytes(bytes: number): string {
   const en = isEn();
   const units = en ? ["B", "KB", "MB", "GB", "TB"] : ["Б", "КБ", "МБ", "ГБ", "ТБ"];
   let value = bytes;
   let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
+  while (value >= 1024 && unit < units.length - 1) {
     value /= 1024;
     unit++;
   }

@@ -38,6 +38,13 @@ describe("formatBytes", () => {
   it("больше терабайта остаётся в терабайтах", () => {
     expect(formatBytes(5000 * 1024 ** 4)).toBe(`5000${NBSP}ТБ`);
   });
+
+  it("меньше килобайта — в байтах, а не «0,98 КБ»", () => {
+    expect(formatBytes(999)).toBe(`999${NBSP}Б`);
+    expect(formatBytes(1000)).toBe(`1000${NBSP}Б`);
+    expect(formatBytes(1023)).toBe(`1023${NBSP}Б`);
+    expect(formatBytes(1024)).toBe(`1,00${NBSP}КБ`);
+  });
 });
 
 describe("plural и count", () => {
