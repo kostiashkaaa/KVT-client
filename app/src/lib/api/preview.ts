@@ -39,7 +39,7 @@ export function withStressGroup(groups: Group[]): Group[] {
   );
   return [
     ...groups,
-    { ...groups[0]!, id: "big", title: `Большая подписка (${n})`, servers },
+    { ...groups[0]!, id: "big", title: t(`Большая подписка (${n})`, `Big subscription (${n})`), servers },
   ];
 }
 
@@ -202,6 +202,16 @@ export function previewData(): Group[] {
   return previewGroupsCache;
 }
 
+/** Имя сервера из ссылки: процент-кодировка раскодируется; испорченная остаётся как есть —
+ *  это кусок чужого текста, а не повод отказываться от добавления. */
+function decodeName(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
 export function previewAdd(body: string): Added {
   const lines = body.split(/\r?\n/).filter((l) => l.includes("://"));
   // Как в приложении: ручные ключи — в одной группе.
@@ -231,7 +241,7 @@ export function previewAdd(body: string): Added {
   group.servers.push(
     ...lines.map((l, i) =>
       previewServer(
-        decodeURIComponent(l.split("#")[1] ?? `Сервер ${i + 1}`),
+        decodeName(l.split("#")[1] ?? t(`Сервер ${i + 1}`, `Server ${i + 1}`)),
         start + i,
         id,
       ),
