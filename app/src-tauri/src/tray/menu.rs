@@ -308,7 +308,12 @@ pub(super) fn build_menu(
     // Стратегия zapret — только там, где zapret работает.
     if mode != "vpn" {
         let network = crate::zapret::network_key(&state);
-        let current = choice.zapret.strategy_for(network.as_deref());
+        // «Гибрид» работает со стратегиями для сервисов (`for_mode`) — галочка
+        // стоит на работающей стратегии.
+        let current = choice
+            .zapret
+            .for_mode(Some(mode.as_str()))
+            .strategy_for(network.as_deref());
         let mut list = tray
             .strategies
             .lock()

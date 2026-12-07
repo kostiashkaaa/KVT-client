@@ -200,8 +200,11 @@ pub(super) fn build(
                 expire: m.expire,
             })
         });
+    // «Гибрид» работает со стратегиями для сервисов (`for_mode`): панель показывает
+    // то, что реально запущено, а не подбор для игр.
+    let zapret = choice.zapret.for_mode(choice.mode.as_deref());
     let picked_for = network
-        .filter(|n| choice.zapret.picks().contains_key(&n.key))
+        .filter(|n| zapret.picks().contains_key(&n.key))
         .map(|n| n.label.clone());
     PanelView {
         mode: choice.mode.clone().unwrap_or_else(|| "vpn".into()),
@@ -212,7 +215,7 @@ pub(super) fn build(
         servers,
         total: all.len(),
         zapret: PanelZapret {
-            strategy: strategy_title(&choice.zapret.strategy_for(network.map(|n| n.key.as_str()))),
+            strategy: strategy_title(&zapret.strategy_for(network.map(|n| n.key.as_str()))),
             picked_for,
         },
         subscription,
@@ -429,7 +432,9 @@ mod tests {
         // Другая сеть — подбор для неё не делали.
         let other = Network {
             key: "work".into(),
-            ..net
+            label: net.label.clone(),
+            kind: net.kind,
+            dns: Vec::new(),
         };
         assert_eq!(
             build(&choice, &[], &none, &pings, Some(&other))
@@ -437,6 +442,18 @@ mod tests {
                 .picked_for,
             None
         );
+
+        // «Гибрид» работает со стратегиями для сервисов: при включённом «Только для
+        // игр» панель показывает подбор для сервисов, а не для игр.
+        choice.mode = Some("hybrid".into());
+        choice.zapret.games_only = true;
+        choice
+            .zapret
+            .games_by_network
+            .insert("home".into(), "general (ALT9)".into());
+        let view = build(&choice, &[], &none, &pings, Some(&net));
+        assert_eq!(view.zapret.strategy, "ALT4");
+        assert_eq!(view.zapret.picked_for.as_deref(), Some("Home 5G"));
     }
 
     #[test]

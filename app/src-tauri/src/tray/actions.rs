@@ -130,7 +130,13 @@ pub(super) async fn act(app: &AppHandle, id: &str) -> Result<(), ActionError> {
         let choice = change(app, |c| {
             c.zapret.strategy = Some(strategy.to_owned());
             if let Some(n) = &network {
-                c.zapret.picks_mut().remove(n);
+                // «Гибрид» всегда работает со стратегиями для сервисов (`for_mode`):
+                // ручной выбор стирает именно их подбор для этой сети, а не для игр.
+                if c.mode.as_deref() == Some("hybrid") {
+                    c.zapret.by_network.remove(n);
+                } else {
+                    c.zapret.picks_mut().remove(n);
+                }
             }
         })?;
         if running && choice.mode.as_deref() != Some("vpn") {

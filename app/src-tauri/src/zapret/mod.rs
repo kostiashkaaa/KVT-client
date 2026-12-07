@@ -144,6 +144,18 @@ impl ZapretChoice {
         }
     }
 
+    /// Выбор, действующий в режиме `mode`: в «Гибриде» — как [`Self::for_hybrid`], потому
+    /// что игры там идут через VPN, и работает подбор для сервисов. План подключения
+    /// (`build_plan`) делает так же; трей и профили сетей сверяются с этим, а не с
+    /// глобальным флагом `games_only`.
+    pub fn for_mode(&self, mode: Option<&str>) -> Self {
+        if mode == Some("hybrid") {
+            self.for_hybrid()
+        } else {
+            self.clone()
+        }
+    }
+
     /// Что проверяют проверка и автоподбор.
     pub fn check_kind(&self) -> CheckKind {
         if self.games_only {
@@ -542,6 +554,30 @@ mod tests {
         c.engine = 0;
         assert!(c.migrate_engine());
         assert!(c.games_by_network.is_empty());
+    }
+
+    /// «Гибрид» работает со стратегиями для сервисов даже при включённом «Только для
+    /// игр»: трей и профили сетей сверяются с этим (`for_mode`).
+    #[test]
+    fn hybrid_mode_uses_service_picks_even_with_games_only() {
+        let mut c = ZapretChoice {
+            games_only: true,
+            ..Default::default()
+        };
+        c.by_network.insert("home".into(), "general (ALT4)".into());
+        c.games_by_network
+            .insert("home".into(), "general (ALT9)".into());
+        let hybrid = c.for_mode(Some("hybrid"));
+        assert_eq!(hybrid.strategy_for(Some("home")), "general (ALT4)");
+        assert!(!hybrid.games_only);
+        assert_eq!(
+            c.for_mode(Some("zapret")).strategy_for(Some("home")),
+            "general (ALT9)"
+        );
+        assert_eq!(
+            c.for_mode(None).strategy_for(Some("home")),
+            "general (ALT9)"
+        );
     }
 
     #[test]

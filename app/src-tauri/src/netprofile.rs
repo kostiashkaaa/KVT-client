@@ -112,10 +112,14 @@ async fn on_join(app: &AppHandle, retry: bool, switched: bool) -> bool {
         .choice
         .lock()
         .map(|c| {
-            (
-                c.mode.clone().unwrap_or_else(|| "vpn".into()),
-                c.zapret.strategy_for(network.as_deref()),
-            )
+            let mode = c.mode.clone().unwrap_or_else(|| "vpn".into());
+            // «Гибрид» работает со стратегиями для сервисов (`for_mode`): сверяемся
+            // с той, что действительно запущена.
+            let strategy = c
+                .zapret
+                .for_mode(Some(mode.as_str()))
+                .strategy_for(network.as_deref());
+            (mode, strategy)
         })
         .unwrap_or_else(|_| ("vpn".into(), String::new()));
     let mode_changed = plan.mode.as_ref().is_some_and(|m| *m != old_mode);
