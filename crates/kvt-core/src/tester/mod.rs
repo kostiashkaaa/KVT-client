@@ -119,7 +119,10 @@ pub async fn full_check<P: Prober>(
                             Route::TestCore,
                             netlog::Outcome::Frozen,
                         )
-                        .detail(format!("повтор через {retry_after_secs} с")),
+                        .detail(crate::trf!(
+                            "повтор через {retry_after_secs} с",
+                            "retry in {retry_after_secs} s"
+                        )),
                     );
                     record(&mut outcomes, i, Outcome::Deferred { retry_after_secs });
                 }
