@@ -212,7 +212,7 @@ checks, routing lists, and every 12 hours a question to GitHub about the latest 
 version. Every request shows up in the Log section. There's no telemetry.
 
 **Found a bug?** Open an [issue](https://github.com/kostiashkaaa/KVT-client/issues) and
-attach a diagnostics archive from Diagnostics → "Save diagnostics". Keys and server
+attach a diagnostics archive from Check → "Save diagnostics". Keys and server
 addresses are stripped, and KVT shows you every file before saving.
 
 ## Security and privacy
