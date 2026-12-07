@@ -61,7 +61,6 @@ fn enabled(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
-/// Номер версии из ответа `releases/latest` (тег `v0.9.1`).
 /// Почему не удалось узнать последнюю версию. В «О программе» — текстом.
 #[derive(Debug, thiserror::Error)]
 enum UpdateError {
@@ -97,6 +96,7 @@ enum UpdateError {
     Unexpected,
 }
 
+/// Номер версии из ответа `releases/latest` (тег `v0.9.1`).
 fn parse_latest(body: &[u8]) -> Result<String, UpdateError> {
     #[derive(serde::Deserialize)]
     struct Raw {

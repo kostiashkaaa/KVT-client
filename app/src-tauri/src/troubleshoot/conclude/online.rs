@@ -85,7 +85,7 @@ pub(super) fn run(f: &Facts, out: &mut Out) -> Option<Diagnosis> {
         }
         Some(QuickResult::Unreachable) => {
             out.step(
-                tr(tr("Сервер", "Server"), "Server"),
+                tr("Сервер", "Server"),
                 StepState::Fail,
                 trf!("«{server}» не отвечает", "“{server}” doesn't respond"),
             );
