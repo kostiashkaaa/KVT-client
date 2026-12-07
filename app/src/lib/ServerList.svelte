@@ -104,7 +104,6 @@
   }
 
   let query = $state("");
-  let bodyEl = $state<HTMLElement | null>(null);
   let onlyWorking = $state(false);
   const hasChecks = $derived(Object.keys(results).length > 0 || Object.keys(outcomes).length > 0);
   const activeWorkingFilter = $derived(hasChecks && onlyWorking);
@@ -164,13 +163,15 @@
     limits = { ...limits, [id]: limitOf(id) + PAGE };
   }
 
-  /** Конец отрисованной части попал в область прокрутки (с запасом) — дорисовать. */
+  /** Конец отрисованной части попал в область прокрутки (с запасом) — дорисовать.
+   *  Корень — всегда окно: список прокручивается то внутри карточки (широкое окно),
+   *  то вместе со страницей, и корень, выбранный при появлении абзаца, устаревал бы
+   *  при смене режима — в одном из них авто-дорисовка ломалась, в другом росла без конца. */
   function more(node: HTMLElement, onvisible: () => void) {
     let callback = onvisible;
-    const root = bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight + 2 ? bodyEl : null;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) callback();
-    }, { root, rootMargin: "600px 0px" });
+    }, { rootMargin: "600px 0px" });
     observer.observe(node);
     return {
       update(next: () => void) {
@@ -198,7 +199,7 @@
 
   <!-- В двух колонках список прокручивается здесь, под неподвижной шапкой; в одной —
        вместе со страницей (шапка прилипает к верху окна). -->
-  <div class="body" bind:this={bodyEl}>
+  <div class="body">
   {#if (searching || activeWorkingFilter) && visible.length === 0}
     <p class="empty caption">
       {activeWorkingFilter && !searching
