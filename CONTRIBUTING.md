@@ -52,6 +52,9 @@ Windows 10 или 11, Rust (stable, MSVC), Node.js 22+, Visual Studio Build Tool
 
 1. Один раз скачать ядра и Wintun (версии и SHA-256 зафиксированы в скрипте):
    `powershell -ExecutionPolicy Bypass -File scripts\fetch-cores.ps1`
+   Скрипт также переписывает `presets/components.json` — манифест закреплённых
+   версий для вкладки «Компоненты» (сверяется тестом kvt-core); при смене версий
+   закоммитьте его вместе с остальным.
 2. Для zapret — комплект Flowseal:
    `powershell -ExecutionPolicy Bypass -File scripts\fetch-zapret.ps1`
 3. В **терминале администратора**: `cargo run -p kvt-service -- --console`

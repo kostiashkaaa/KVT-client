@@ -19,7 +19,9 @@ kill switch. Rust (Tauri 2) + Svelte 5. Сборка, запуск службы,
   (`src/mini/`, в превью `/mini.html?demo`; Rust — `tray/panel/`).
 - `presets/` — данные (сетевая политика, правила ошибок ядер, `services.json` — сервисы
   для плиток на вкладке «Проверка», `dbip-country.bin` — база стран по IP для флагов,
-  вшита в `kvt.exe`, обновляет `scripts/update-dbip.ps1`), не код.
+  вшита в `kvt.exe`, обновляет `scripts/update-dbip.ps1`; `components.json` —
+  закреплённые версии ядер и Wintun для вкладки «Компоненты»: сверка и восстановление
+  без переустановки KVT, переписывает `scripts/fetch-cores.ps1`), не код.
 - `ARCHITECTURE.md` — открытое устройство и «Чего не делаем». `docs/` — локальный план
   (`docs/ARCHITECTURE.md` — открытые этапы и «Чего не делаем», `docs/HISTORY.md` — закрытые
   этапы и релизы, чек-лист релиза), в git не идёт.

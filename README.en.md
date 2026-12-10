@@ -84,10 +84,16 @@ language.
   [zapret](https://github.com/Flowseal/zapret-discord-youtube) gets around DPI
   throttling, either next to the VPN (Hybrid mode) or instead of it (Zapret mode).
   KVT picks a working strategy for your network.
+- **"Games only."** When YouTube and Discord already work (say, through a VPN on your
+  router) but games can't reach their servers, zapret can be narrowed to game traffic
+  only: addresses from Flowseal's IP list and your servers on ports above 1024,
+  everything else is left alone. Checks and strategy picking use game platforms and
+  hosting; add your game server addresses as a list.
 - **Telegram without a VPN server.** A proxy for Telegram Desktop
   ([tg-ws-proxy](https://github.com/valnesfjord/tg-ws-proxy-rs)) runs alongside zapret:
   press "Connect Telegram" on the Zapret tab once, and messages, photos and videos go
-  through without the VPN.
+  through without the VPN. A newer proxy version installs with a button in the window,
+  without waiting for a KVT update.
 - **Kill switch.** If the VPN drops, the internet stays closed until you say otherwise,
   so nothing leaks outside the tunnel.
 - **Automatic server switching.** Once a minute KVT checks that traffic is flowing and
@@ -169,8 +175,16 @@ exclusions. In VPN mode zapret doesn't run.
 
 When a new version comes out, KVT tells you and links to
 [Releases](https://github.com/kostiashkaaa/KVT-client/releases). You download and
-install it yourself: KVT never downloads or runs anything on its own. You can turn these
-messages off in Settings → About.
+install it yourself: KVT never updates itself. You can turn these messages off in
+Settings → About.
+
+zapret strategies and the Telegram proxy update from the window with a button on the
+Zapret tab — no new KVT release needed.
+
+If your antivirus deleted or damaged KVT's files (cores, Wintun, WinDivert), you don't
+need to reinstall: Settings → Components shows the state of each one, and the "Restore
+missing" button re-downloads them to this KVT build's versions with SHA-256 checks.
+The running core's files aren't replaced — disconnect the VPN and try again.
 
 - **`KVT-x.y.z-update.exe`** updates an installed KVT and weighs a few megabytes. The
   VPN disconnects for a few seconds; settings and subscriptions stay.
@@ -191,6 +205,11 @@ subscriptions too. Your internet connection keeps working afterwards.
 Russian sites go direct in every mode. Whether everything else goes through the VPN or
 only blocked sites do is set in the Routing section.
 
+Zapret settings have a "Games only" switch: winws2 touches only game addresses —
+Flowseal's IP list and your servers — while YouTube, Discord and websites are left
+alone. It has no effect in Hybrid: there YouTube and Discord bypass the VPN and games
+go through it.
+
 ## FAQ
 
 **It connected, but sites don't open.** Press "Why isn't it working?" on the home
@@ -208,8 +227,9 @@ client". For Happ, copy the subscription URL by hand: Happ stores it encrypted.
 completely, choose Exit in the tray menu.
 
 **What does KVT send over the network?** Only what it needs: subscriptions, server
-checks, routing lists, and every 12 hours a question to GitHub about the latest KVT
-version. Every request shows up in the Log section. There's no telemetry.
+checks, routing lists, a question to GitHub about the latest KVT version every 12 hours,
+and updates for zapret, the Telegram proxy, and core/Wintun restores — only when you
+press a button. Every request shows up in the Log section. There's no telemetry.
 
 **Found a bug?** Open an [issue](https://github.com/kostiashkaaa/KVT-client/issues) and
 attach a diagnostics archive from Check → "Save diagnostics". Keys and server
