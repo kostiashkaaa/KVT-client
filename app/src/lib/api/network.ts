@@ -113,7 +113,8 @@ export type Fix =
   | { kind: "refresh_subscription" }
   | { kind: "add_subscription" }
   | { kind: "open_dns_check" }
-  | { kind: "zapret_autoselect" };
+  | { kind: "zapret_autoselect" }
+  | { kind: "restore_components" };
 
 export interface DiagnosisStep {
   title: string;

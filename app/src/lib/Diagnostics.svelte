@@ -104,6 +104,8 @@
         return t("Проверить DNS", "Check DNS");
       case "zapret_autoselect":
         return t("Подобрать стратегию", "Pick a strategy");
+      case "restore_components":
+        return t("Восстановить компоненты", "Restore components");
     }
   }
 

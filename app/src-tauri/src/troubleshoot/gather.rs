@@ -19,6 +19,25 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+/// Отсутствующий файл ядра этого сервера или `wintun.dll`: имя файла, `None` —
+/// всё на месте. Ядра лежат рядом с kvt.exe (каталог читается без прав службы);
+/// сверяется только наличие — содержимое проверяет вкладка «Компоненты».
+fn missing_core_file(server: &kvt_core::Server) -> Option<String> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("cores");
+    let exe = match kvt_core::core_select::select_core(server).core {
+        kvt_core::core_select::CoreKind::Xray => "xray.exe",
+        kvt_core::core_select::CoreKind::SingBox => "sing-box.exe",
+        kvt_core::core_select::CoreKind::SingBoxAwg => "sing-box-awg.exe",
+    };
+    if !dir.join(exe).exists() {
+        return Some(exe.into());
+    }
+    if !dir.join("wintun.dll").exists() {
+        return Some("wintun.dll".into());
+    }
+    None
+}
+
 /// Есть ли интернет мимо VPN. В журнале запросов — «Проверка сети», не пинг сервера.
 async fn internet_direct() -> bool {
     use kvt_core::netlog::Purpose;
@@ -112,6 +131,7 @@ pub(super) async fn gather(state: &AppState, focus: Option<ServiceFact>) -> Fact
     };
     let server = &entry.server;
     f.server = Some(display_name(server));
+    f.core_missing = missing_core_file(server);
 
     let connected = matches!(f.service, Some(ServiceStatus::Connected { .. }));
     if !server.protocol.is_udp_only() {

@@ -42,7 +42,30 @@ pub(super) fn base() -> Facts {
         alternative: Some(("k3".into(), "DE".into())),
         captive: false,
         focus: None,
+        core_missing: None,
     }
+}
+
+/// Ядро или Wintun отсутствуют — вердикт важнее любого другого: и когда
+/// подключение уже не удалось, и как предупреждение до него.
+#[test]
+fn missing_core_beats_other_causes() {
+    let mut f = base();
+    f.service = Some(ServiceStatus::Failed {
+        reason: "не удалось запустить …\\cores\\xray.exe".into(),
+        blocked: false,
+    });
+    f.core_missing = Some("xray.exe".into());
+    let d = conclude(&f);
+    assert_eq!(d.title, "Файл ядра KVT отсутствует");
+    assert!(matches!(d.fix, Some(Fix::RestoreComponents)));
+
+    let mut f = base();
+    f.core_missing = Some("wintun.dll".into());
+    let d = conclude(&f);
+    assert!(matches!(d.fix, Some(Fix::RestoreComponents)));
+    assert!(d.detail.contains("Восстановить компоненты"));
+    assert!(!d.detail.contains("kill switch"), "kill switch не включён");
 }
 
 #[test]
@@ -63,6 +86,7 @@ fn captive_portal_offers_disconnect_instead_of_another_server() {
     let mut f = base();
     f.service = Some(ServiceStatus::Connected {
         core: CoreKind::Xray,
+        kill_switch: false,
     });
     f.probe = None;
     f.tunnel = Some(Err("нет ответа".into()));
@@ -178,6 +202,7 @@ fn connected_and_tunnel_works() {
     let mut f = base();
     f.service = Some(ServiceStatus::Connected {
         core: CoreKind::Xray,
+        kill_switch: false,
     });
     f.internet = None;
     f.probe = None;
@@ -196,6 +221,7 @@ fn connected_but_no_data() {
     let mut f = base();
     f.service = Some(ServiceStatus::Connected {
         core: CoreKind::Xray,
+        kill_switch: false,
     });
     f.probe = None;
     f.tunnel = Some(Err("нет ответа".into()));

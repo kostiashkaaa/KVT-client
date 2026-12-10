@@ -218,6 +218,7 @@ mod tests {
         let mut f = base();
         f.service = Some(ServiceStatus::Connected {
             core: CoreKind::Xray,
+            kill_switch: false,
         });
         f.probe = None;
         f.tunnel = Some(Ok(Trace {

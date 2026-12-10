@@ -181,6 +181,12 @@
         page = "zapret";
         void startAutoselect();
         break;
+      case "restore_components":
+        // Вкладку выбирает Settings.svelte при монтировании — как после смены
+        // языка. Окно проверки уже смонтировано, settings только монтируется.
+        sessionStorage.setItem("kvt.settingsTab", "components");
+        page = "settings";
+        break;
       case "open_dns_check":
         break;
     }

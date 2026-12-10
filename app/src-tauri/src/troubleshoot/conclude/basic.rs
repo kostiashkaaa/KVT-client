@@ -52,6 +52,34 @@ pub(super) fn run(f: &Facts, out: &mut Out) -> Option<Diagnosis> {
             None,
         ));
     };
+    // Отсутствующий файл ядра — первопричина: и для неудачного подключения, и как
+    // предупреждение до него. Вердикт про него важнее текста ошибки службы.
+    if let Some(file) = &f.core_missing {
+        out.step(
+            tr("Ядро VPN", "VPN core"),
+            StepState::Fail,
+            trf!("файл {} отсутствует", "the {} file is missing", file),
+        );
+        let mut detail = tr(
+            "Файл, скорее всего, удалил антивирус. «Восстановить компоненты» скачает его заново — \
+             те же версии, что у установщика, без переустановки KVT.",
+            "The antivirus most likely deleted the file. “Restore components” re-downloads it — \
+             the same versions the installer puts down, no KVT reinstall needed.",
+        )
+        .to_owned();
+        if matches!(service, ServiceStatus::Failed { blocked: true, .. }) {
+            detail.push_str(tr(
+                " Сначала отключитесь: kill switch держит интернет закрытым.",
+                " Disconnect first: the kill switch is keeping the internet blocked.",
+            ));
+        }
+        return Some(out.finish(
+            Tone::Error,
+            tr("Файл ядра KVT отсутствует", "A KVT core file is missing"),
+            detail,
+            Some(Fix::RestoreComponents),
+        ));
+    }
     if let ServiceStatus::Failed { reason, blocked } = service {
         out.step(
             tr("Служба KVT", "KVT service"),

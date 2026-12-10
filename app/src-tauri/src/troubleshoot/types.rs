@@ -36,6 +36,8 @@ pub enum Fix {
     OpenDnsCheck,
     /// Подобрать стратегию zapret автоматически.
     ZapretAutoselect,
+    /// Ядро или Wintun отсутствуют — восстановить на вкладке «Компоненты».
+    RestoreComponents,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -98,4 +100,7 @@ pub struct Facts {
     pub captive: bool,
     /// Сервис, из-за которого запустили проверку; `None` — общий поиск причины.
     pub focus: Option<ServiceFact>,
+    /// Отсутствует файл ядра выбранного сервера или `wintun.dll` (антивирус мог
+    /// удалить): имя файла. Сверяется только наличие, не содержимое.
+    pub core_missing: Option<String>,
 }
