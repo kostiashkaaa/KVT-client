@@ -540,6 +540,13 @@ pub async fn tg_proxy_status(app: AppHandle) -> TgProxyStatus {
     }
 }
 
+/// Версия, которая запустится (или работает), скачана ли обновлением и цела ли
+/// программа — для вкладки «Компоненты». Хэш 5 МБ — из `spawn_blocking`.
+pub fn health(app: &AppHandle) -> (String, bool, bool) {
+    let (version, updated) = update::current(app);
+    (version, updated, update::intact(app))
+}
+
 /// Последняя вышедшая версия прокси (один запрос к GitHub, ответ живёт 6 часов). Есть
 /// новее — окно предлагает «Обновить прокси».
 #[tauri::command]

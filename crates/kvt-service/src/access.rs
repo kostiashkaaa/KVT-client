@@ -95,6 +95,7 @@ fn harmless(request: &Request) -> bool {
             | Request::Status
             | Request::ZapretStrategies
             | Request::ZapretInfo
+            | Request::ComponentsStatus
             | Request::ZapretConflicts
     )
 }
@@ -138,6 +139,7 @@ mod tests {
             Request::ProbeClose,
             Request::ServiceLog,
             Request::ZapretRepair,
+            Request::ComponentsRepair,
         ] {
             assert!(!owner.admit(&bob, &connected(), &request), "{request:?}");
             assert!(owner.admit(&alice, &connected(), &request), "{request:?}");

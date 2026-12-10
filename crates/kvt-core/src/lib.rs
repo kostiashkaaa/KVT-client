@@ -7,6 +7,7 @@
 pub mod audit;
 pub mod captive;
 pub mod compile;
+pub mod components;
 pub mod core_errors;
 pub mod core_select;
 pub mod diaglog;

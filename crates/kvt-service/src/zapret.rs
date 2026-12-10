@@ -21,7 +21,8 @@
 mod error;
 pub use error::ZapretError;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Утилиты Windows (tar, tasklist) запускаются без окна консоли.
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_LIST: u64 = 5 * 1024 * 1024;
 
 mod bundle;

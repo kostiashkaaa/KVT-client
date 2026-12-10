@@ -224,7 +224,8 @@ fn deadline(request: &Request) -> Option<Duration> {
         | Request::NetLog
         | Request::ServiceLog
         | Request::ZapretStrategies
-        | Request::ZapretInfo => Some(Duration::from_secs(15)),
+        | Request::ZapretInfo
+        | Request::ComponentsStatus => Some(Duration::from_secs(15)),
         // tasklist, проверка страницы входа (до 10 с), пинг десятков серверов.
         // Адреса для проверки ждут блокировку, пока идёт переподключение.
         Request::ZapretConflicts
@@ -232,12 +233,14 @@ fn deadline(request: &Request) -> Option<Duration> {
         | Request::Ping { .. }
         | Request::ProbeOpen { .. }
         | Request::ProbeClose => Some(Duration::from_secs(60)),
+        // «Восстановить» качает архивы минутами, как обновление zapret.
         Request::Connect(_)
         | Request::StartZapret(_)
         | Request::Disconnect
         | Request::StopConflicts
         | Request::ZapretUpdate
         | Request::ZapretRepair
+        | Request::ComponentsRepair
         | Request::AuditFix(_) => None,
     }
 }

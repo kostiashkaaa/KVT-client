@@ -1,0 +1,45 @@
+{
+  "_comment": "Закреплённые версии ядер и Wintun для вкладки «Компоненты»: сверка целостности и восстановление без переустановки KVT (только до этих версий, свежих KVT не ставит). Пишет scripts/fetch-cores.ps1 при смене версий; тест kvt-core сверяет манифест с файлами в target\\debug\\cores. src — путь в архиве, dest — относительно каталога cores.",
+  "components": [
+    {
+      "id": "xray",
+      "version": "26.10.31",
+      "zipUrl": "https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-windows-64.zip",
+      "zipSha256": "2e04a9995a6f2ad1b28c0bb25c708ecb2695e43a1c9c7889c4b6ac2b48cf7a6a",
+      "files": [
+        { "src": "xray.exe", "dest": "xray.exe", "sha256": "d5b558191cccb1e92a5772b68b8cab67717b26f634b0f15153215f65ae982a7e" },
+        { "src": "LICENSE", "dest": "licenses/Xray-LICENSE.txt", "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5" }
+      ]
+    },
+    {
+      "id": "sing-box",
+      "version": "1.14.4",
+      "zipUrl": "https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-windows-amd64.zip",
+      "zipSha256": "99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df",
+      "files": [
+        { "src": "sing-box-1.14.4-windows-amd64/sing-box.exe", "dest": "sing-box.exe", "sha256": "8f30682ee198855440d2a7fe070d5d3653793b2d01bb8c85eea88f93bbe7c8b9" },
+        { "src": "sing-box-1.14.4-windows-amd64/LICENSE", "dest": "licenses/sing-box-LICENSE.txt", "sha256": "bb3805862b583aee73ad6f7805ec634747a37257a637a3069857843f05ea589c" }
+      ]
+    },
+    {
+      "id": "sing-box-awg",
+      "version": "1.14.4-lx.35",
+      "zipUrl": "https://github.com/Leadaxe/sing-box-lx/releases/download/v1.14.4-lx.35/sing-box-1.14.4-lx.35-windows-amd64.zip",
+      "zipSha256": "3645e69677f69a69358860bb971dacece75758258f53ad8bdff659e0413f92d7",
+      "files": [
+        { "src": "sing-box-1.14.4-lx.35-windows-amd64/sing-box.exe", "dest": "sing-box-awg.exe", "sha256": "fa12e486badb80448a090c2c977b85b0af16076456cc2bf8312ffc3a2f49168d" },
+        { "src": "sing-box-1.14.4-lx.35-windows-amd64/LICENSE", "dest": "licenses/sing-box-lx-LICENSE.txt", "sha256": "650d5e3b99a446fb38e820fa87a49562e0c79eab868fff58618ac487a58e554c" }
+      ]
+    },
+    {
+      "id": "wintun",
+      "version": "0.14.1",
+      "zipUrl": "https://www.wintun.net/builds/wintun-0.14.1.zip",
+      "zipSha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51",
+      "files": [
+        { "src": "wintun/bin/amd64/wintun.dll", "dest": "wintun.dll", "sha256": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce" },
+        { "src": "wintun/LICENSE.txt", "dest": "licenses/Wintun-LICENSE.txt", "sha256": "183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2" }
+      ]
+    }
+  ]
+}

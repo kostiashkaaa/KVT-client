@@ -106,6 +106,19 @@ struct Manifest {
     checked: BTreeMap<String, u64>,
 }
 
+fn load_manifest(dir: &Path) -> Manifest {
+    std::fs::read(dir.join(MANIFEST))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Источник списков → время последней успешной проверки (unix). Для вкладки
+/// «Компоненты»; пусто, если списков ещё не скачивали.
+pub fn last_checked(dir: &Path) -> Vec<(String, u64)> {
+    load_manifest(dir).checked.into_iter().collect()
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SyncReport {
     pub updated: Vec<String>,
@@ -142,10 +155,7 @@ pub async fn sync<H: Http>(
     force: bool,
 ) -> SyncReport {
     let mut report = SyncReport::default();
-    let mut manifest: Manifest = std::fs::read(dir.join(MANIFEST))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut manifest: Manifest = load_manifest(dir);
 
     let (itdog, rf): (Vec<&RuleFile>, Vec<&RuleFile>) = files
         .iter()

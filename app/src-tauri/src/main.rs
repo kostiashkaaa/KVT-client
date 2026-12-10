@@ -9,6 +9,7 @@ mod audit;
 mod autostart;
 mod catalog;
 mod choice;
+mod components;
 mod connection;
 mod device;
 mod diagexport;
@@ -205,6 +206,8 @@ fn main() {
             zapret::zapret_autoselect,
             zapret::zapret_autoselect_cancel,
             zapret::zapret_info,
+            components::components_status,
+            components::components_repair,
             zapret::zapret_latest,
             zapret::zapret_update,
             zapret::zapret_repair,

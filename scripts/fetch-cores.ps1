@@ -63,6 +63,9 @@ $licenses = Join-Path $Dest 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
 # Версии для «О программе» (cores\versions.json).
 $versions = [ordered]@{}
+# Манифест закреплённых версий для вкладки «Компоненты» (presets/components.json):
+# по нему KVT проверяет целостность файлов и восстанавливает отсутствующие.
+$manifestComponents = @()
 
 function Get-Verified([string]$Url, [string]$Expected, [string]$OutFile) {
     Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing -TimeoutSec 120
@@ -92,11 +95,23 @@ try {
         Get-Verified $p.Url $p.Sha256 $zip
         $unpacked = Join-Path $dir 'unpacked'
         Expand-Archive -Path $zip -DestinationPath $unpacked
+        $files = @()
         foreach ($entry in $p.Files.GetEnumerator()) {
-            Copy-Item -Force (Join-Path $unpacked $entry.Key) (Join-Path $Dest $entry.Value)
+            $out = Join-Path $Dest $entry.Value
+            Copy-Item -Force (Join-Path $unpacked $entry.Key) $out
+            $files += @{ src = $entry.Key; dest = $entry.Value; sha256 = (Get-FileHash -Algorithm SHA256 $out).Hash.ToLowerInvariant() }
         }
         foreach ($entry in $p.Licenses.GetEnumerator()) {
-            Copy-Item -Force (Join-Path $unpacked $entry.Key) (Join-Path $licenses $entry.Value)
+            $out = Join-Path $licenses $entry.Value
+            Copy-Item -Force (Join-Path $unpacked $entry.Key) $out
+            $files += @{ src = $entry.Key; dest = "licenses/$($entry.Value)"; sha256 = (Get-FileHash -Algorithm SHA256 $out).Hash.ToLowerInvariant() }
+        }
+        $manifestComponents += @{
+            id       = $p.Id
+            version  = $p.Version
+            zipUrl   = $p.Url
+            zipSha256 = $p.Sha256.ToLowerInvariant()
+            files    = $files
         }
         $versions[$p.Id] = $p.Version
     }
@@ -128,8 +143,28 @@ try {
     }
     if (-not (Test-WintunDll $wintunOut)) { throw 'wintun.dll не прошёл проверку подписи' }
     $versions['wintun'] = $wintun.Version
+    # В манифест — хэш файла, который реально лёг в $Dest (при недоступности wintun.net
+    # файл берётся уже установленной подписанной копии).
+    $manifestComponents += @{
+        id        = 'wintun'
+        version   = $wintun.Version
+        zipUrl    = $wintun.Url
+        zipSha256 = $wintun.Sha256.ToLowerInvariant()
+        files     = @(
+            @{ src = 'wintun/bin/amd64/wintun.dll'; dest = 'wintun.dll'; sha256 = (Get-FileHash -Algorithm SHA256 $wintunOut).Hash.ToLowerInvariant() },
+            @{ src = 'wintun/LICENSE.txt'; dest = 'licenses/Wintun-LICENSE.txt'; sha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $licenses 'Wintun-LICENSE.txt')).Hash.ToLowerInvariant() }
+        )
+    }
     # Без BOM: Set-Content -Encoding UTF8 в PowerShell 5.1 его добавляет, а JSON-разбор KVT — нет.
     [IO.File]::WriteAllText((Join-Path $Dest 'versions.json'), ($versions | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+
+    # Манифест компонентов — в репозиторий (вшивается в kvt-service при сборке).
+    $manifest = [ordered]@{
+        _comment   = 'Закреплённые версии ядер и Wintun для вкладки «Компоненты»: сверка целостности и восстановление без переустановки KVT (только до этих версий, свежих KVT не ставит). Пишет scripts/fetch-cores.ps1 при смене версий; тест kvt-core сверяет манифест с файлами в target\debug\cores. src — путь в архиве, dest — относительно каталога cores.'
+        components = $manifestComponents
+    }
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot '..\presets\components.json'), ($manifest | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
+    Write-Host 'Манифест компонентов обновлён: presets\components.json'
 
     Write-Host "Готово: $((Resolve-Path $Dest).Path)"
     Write-Host "Списки для тестов: cargo run -p kvt-service -- update-rules --dir target\debug\cores\rules"

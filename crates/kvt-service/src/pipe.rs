@@ -346,6 +346,7 @@ async fn handle_client(mut pipe: NamedPipeServer, ctx: Context) -> anyhow::Resul
                     Ok(response) => response,
                     Err(Request::Status) => status(&ctx).await,
                     Err(Request::ZapretUpdate) => zapret_update(&ctx).await,
+                    Err(Request::ComponentsRepair) => components_repair(&ctx).await,
                     Err(request) => locked(&ctx, request).await,
                 }
             }
@@ -431,6 +432,56 @@ async fn zapret_update(ctx: &Context) -> Response {
         }
         Err(response) => response,
     }
+}
+
+/// «Восстановить» на вкладке «Компоненты»: архивы качаются минутами — до
+/// блокировки, как у обновления zapret. Установка — под блокировкой: подключение,
+/// начатое за время загрузки, успеет закончиться, и его файлы не тронутся.
+async fn components_repair(ctx: &Context) -> Response {
+    if !crate::components::begin_repair() {
+        return Response::Error {
+            message: crate::components::ComponentsError::AlreadyRunning.to_string(),
+        };
+    }
+    let response = match components_repair_inner(ctx).await {
+        Ok(response) => response,
+        Err(message) => Response::Error { message },
+    };
+    crate::components::end_repair();
+    response
+}
+
+async fn components_repair_inner(ctx: &Context) -> Result<Response, String> {
+    // Работающий VPN не мешает: чинить можно и через туннель — при неудаче
+    // напрямую служба качает через него.
+    let paths = ctx.shared.paths().clone();
+    let tunnel = ctx.vpn_running();
+    let fetched = crate::components::fetch_repair(&paths, tunnel)
+        .await
+        .map_err(|e| e.to_string())?;
+    let prepared = match fetched {
+        // Чинить нечего — состояние не трогаем.
+        Err(report) => return Ok(Response::ComponentsRepaired(Box::new(report))),
+        Ok(prepared) => prepared,
+    };
+    let guard = ctx.state.lock().await;
+    // За время загрузки другой пользователь мог подключить VPN: его ядро не
+    // подменяем — файлы занятого ядра пропустит установка.
+    if !ctx
+        .owner
+        .allows(&ctx.user, guard.status(), &Request::ComponentsRepair)
+    {
+        tracing::warn!("восстановление компонентов отклонено: служба занята другим пользователем");
+        return Ok(access::refusal());
+    }
+    let running = guard.running_core();
+    let report = crate::components::install_repair(&paths, running, prepared).await;
+    tracing::info!(
+        repaired = ?report.repaired,
+        busy = ?report.busy,
+        "компоненты восстановлены"
+    );
+    Ok(Response::ComponentsRepaired(Box::new(report)))
 }
 
 /// Команды, которым нужно состояние: запуск, остановка, переустановка zapret.

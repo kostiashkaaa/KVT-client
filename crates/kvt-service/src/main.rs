@@ -17,6 +17,8 @@ mod access;
 #[cfg(windows)]
 mod audit;
 #[cfg(windows)]
+mod components;
+#[cfg(windows)]
 mod dirs;
 #[cfg(windows)]
 mod handler;

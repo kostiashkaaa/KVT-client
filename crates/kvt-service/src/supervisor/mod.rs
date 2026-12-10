@@ -118,6 +118,9 @@ pub type Issues = Arc<Mutex<Option<Triggered>>>;
 struct Running {
     child: Child,
     _job: Job,
+    /// Какое ядро работает: «Восстановить» на вкладке «Компоненты» не подменяет
+    /// файл работающего ядра и `wintun.dll`, пока VPN подключён.
+    core: CoreKind,
     /// DNS мимо туннеля закрыт, пока работает ядро (`wfp::DnsGuard`).
     dns_guard: Option<DnsGuard>,
 }
@@ -414,6 +417,7 @@ impl Supervisor {
         self.running = Some(Running {
             child,
             _job: job,
+            core: spec.core,
             dns_guard: None,
         });
 
@@ -457,6 +461,12 @@ impl Supervisor {
     /// VPN-ядро сейчас работает.
     pub fn vpn_running(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// Какое ядро сейчас работает (`None` — VPN не подключён). Для «Восстановить»
+    /// на вкладке «Компоненты»: файл работающего ядра занят и не подменяется.
+    pub fn running_core(&self) -> Option<CoreKind> {
+        self.running.as_ref().map(|r| r.core)
     }
 
     /// Ждёт интерфейс TUN. Он появляется не мгновенно после старта ядра: Wintun сам

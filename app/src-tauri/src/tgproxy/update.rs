@@ -139,6 +139,12 @@ pub(super) fn current(app: &AppHandle) -> (String, bool) {
     downloaded(app, false).map_or_else(|| (VERSION.to_owned(), false), |s| (s.version, true))
 }
 
+/// Цела ли программа, которая запустится (для вкладки «Компоненты»): той же
+/// выборкой, что при запуске, со сверкой хэша.
+pub(super) fn intact(app: &AppHandle) -> bool {
+    select(app).is_ok()
+}
+
 pub(super) fn rejected() -> Option<String> {
     REJECTED.lock().ok().and_then(|r| r.clone())
 }

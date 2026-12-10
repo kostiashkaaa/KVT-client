@@ -7,6 +7,7 @@ use zapret::{invalid_zapret, start_zapret};
 
 use crate::session::Session;
 use crate::supervisor::{Shared, Supervisor};
+use kvt_core::core_select::CoreKind;
 use kvt_core::ipc::{ConnectPlan, Request, Response, ServiceStatus, PROTOCOL_VERSION};
 
 pub struct State {
@@ -126,6 +127,12 @@ impl State {
         &self.status
     }
 
+    /// Ядро, которое работает сейчас: «Восстановить» на вкладке «Компоненты» не
+    /// подменяет его файл и `wintun.dll`, пока ядро запущено.
+    pub fn running_core(&self) -> Option<CoreKind> {
+        self.supervisor.running_core()
+    }
+
     #[cfg(test)]
     pub(crate) fn with_status(mut self, status: ServiceStatus) -> Self {
         self.status = status;
@@ -214,6 +221,20 @@ pub async fn stateless(shared: &Shared, request: Request) -> Result<Response, Re
         Request::ZapretStrategies => Response::Strategies {
             strategies: crate::zapret::strategies(shared.paths()),
         },
+        Request::ComponentsStatus => {
+            // Хэши ~130 МБ — не на потоке обработки.
+            let paths = shared.paths().clone();
+            match tokio::task::spawn_blocking(move || crate::components::report(&paths)).await {
+                Ok(report) => Response::Components(Box::new(report)),
+                Err(_) => Response::Error {
+                    message: kvt_core::i18n::tr(
+                        "Работа прервалась. Повторите; если не выйдет — сохраните диагностику.",
+                        "The work was interrupted. Try again; if it fails, save diagnostics.",
+                    )
+                    .into(),
+                },
+            }
+        }
         Request::ZapretInfo => {
             // Хэши программ комплекта и запрос к диспетчеру служб — не на потоке обработки.
             let paths = shared.paths().clone();

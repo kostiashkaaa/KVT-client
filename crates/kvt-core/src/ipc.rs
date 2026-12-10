@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\kvt-service";
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 /// Сколько адресов можно пингнуть одной командой `Ping`.
 pub const MAX_PING_TARGETS: usize = 1024;
 /// Сколько адресов служба пингует за `PING_WINDOW`: на «Проверить» всех серверов
@@ -59,6 +59,12 @@ pub enum Request {
     StopConflicts,
     /// Версия и исправность комплекта zapret, драйвер WinDivert.
     ZapretInfo,
+    /// Состояние ядер и Wintun против манифеста сборки, свежесть списков.
+    ComponentsStatus,
+    /// Восстановить отсутствующие или изменённые ядра и Wintun до версий,
+    /// закреплённых в этой сборке KVT (кнопка «Восстановить» на вкладке
+    /// «Компоненты»; скачивает и ставит служба).
+    ComponentsRepair,
     /// Обновить стратегии и списки из последнего релиза Flowseal.
     ZapretUpdate,
     /// Вернуть проверенный комплект, сбросить списки и переустановить драйвер.
@@ -146,6 +152,52 @@ pub struct MaintenanceReport {
     pub steps: Vec<String>,
 }
 
+/// Ответ «Компоненты»: состояние ядер и Wintun против манифеста сборки и свежесть
+/// списков маршрутизации.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentsReport {
+    /// По порядку манифеста: xray, sing-box, sing-box-awg, wintun.
+    pub components: Vec<ComponentStatus>,
+    /// Свежесть списков: источник и время последней успешной проверки (unix).
+    pub lists: Vec<ListsCheck>,
+    /// Уже идёт «Восстановить» — второй не начнётся.
+    pub repairing: bool,
+}
+
+/// Один компонент из `presets/components.json` глазами окна.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentStatus {
+    /// Как в `cores\versions.json` (xray, sing-box, sing-box-awg, wintun).
+    pub id: String,
+    /// Версия, закреплённая в этой сборке KVT.
+    pub version: String,
+    /// Состояние каждого файла компонента (сам exe и его лицензия).
+    pub files: Vec<crate::components::FileStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListsCheck {
+    /// itdog или runetfreedom.
+    pub origin: String,
+    /// Unix-время последней успешной проверки.
+    pub checked: u64,
+}
+
+/// Итог «Восстановить».
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentsRepairReport {
+    /// Восстановлено полностью (id).
+    pub repaired: Vec<String>,
+    /// Файлы заняты работающим ядром — восстановить не вышло (id).
+    pub busy: Vec<String>,
+    /// Шаги, понятные человеку.
+    pub steps: Vec<String>,
+}
+
 /// Запуск zapret. Стратегия — только имя: аргументы служба берёт из своего комплекта.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZapretPlan {
@@ -222,6 +274,8 @@ pub enum Response {
         conflicts: Vec<Conflict>,
     },
     ZapretInfo(Box<ZapretInfo>),
+    Components(Box<ComponentsReport>),
+    ComponentsRepaired(Box<ComponentsRepairReport>),
     Maintenance(Box<MaintenanceReport>),
     NetLog {
         events: Vec<crate::netlog::Event>,
