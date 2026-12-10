@@ -63,6 +63,11 @@ async function run(browser, base, lang, query) {
     await page.locator("nav").getByText(label).first().click();
     await page.locator("main").getByText(expected).first().waitFor({ timeout: 5000 });
   }
+  // Вкладка «Компоненты» в настройках: её рендер со своими данными превью.
+  await page.locator("nav").getByText(PAGES[lang][6][0]).first().click();
+  const components = lang === "ru" ? "Компоненты" : "Components";
+  await page.getByRole("tab", { name: new RegExp(`^${components}`) }).click();
+  await page.locator("main").getByText("Xray").first().waitFor({ timeout: 5000 });
   await context.close();
   return errors.map((e) => `${lang} ${query || "/"}: ${e}`);
 }

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type SettingsTab = "network" | "app" | "about";
+  export type SettingsTab = "network" | "app" | "components" | "about";
 
   const st = $state({
     tab: "network" as SettingsTab,
@@ -12,6 +12,7 @@
   import SubTabs, { type SubTab } from "./SubTabs.svelte";
   import SettingsAbout from "./settings/SettingsAbout.svelte";
   import SettingsApp from "./settings/SettingsApp.svelte";
+  import SettingsComponents from "./settings/SettingsComponents.svelte";
   import SettingsNetwork from "./settings/SettingsNetwork.svelte";
   import { conn, connect, settingsKey } from "./connectionStore.svelte";
   import { update as newVersion } from "./update.svelte";
@@ -24,7 +25,7 @@
     try {
       const saved = sessionStorage.getItem("kvt.settingsTab");
       sessionStorage.removeItem("kvt.settingsTab");
-      if (saved === "network" || saved === "app" || saved === "about") st.tab = saved;
+      if (saved === "network" || saved === "app" || saved === "components" || saved === "about") st.tab = saved;
     } catch {
       // Хранилище недоступно — остаётся текущая вкладка.
     }
@@ -33,6 +34,7 @@
   const tabs: SubTab<SettingsTab>[] = $derived([
     { id: "network", label: t("Защита и сеть", "Protection & network") },
     { id: "app", label: t("Приложение", "App") },
+    { id: "components", label: t("Компоненты", "Components") },
     { id: "about", label: t("О программе", "About"), badge: Boolean(newVersion.status?.available) },
   ]);
 
@@ -52,6 +54,8 @@
     <SettingsNetwork />
   {:else if st.tab === "app"}
     <SettingsApp />
+  {:else if st.tab === "components"}
+    <SettingsComponents />
   {:else}
     <SettingsAbout {onrestartonboarding} />
   {/if}

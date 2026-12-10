@@ -156,6 +156,18 @@ export {
   onZapretAuto,
 } from "./api/zapret";
 export {
+  type ComponentsView,
+  type ComponentsReport,
+  type ComponentStatus,
+  type FileState,
+  type FileStatus,
+  type ListsCheck,
+  type TgProxyHealth,
+  type ComponentsRepairReport,
+  componentsStatus,
+  componentsRepair,
+} from "./api/components";
+export {
   type ServiceVia,
   type TileState,
   type ServicesRunning,
