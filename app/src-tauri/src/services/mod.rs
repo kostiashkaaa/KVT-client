@@ -306,6 +306,7 @@ mod tests {
         // а план запомнен, пока он идёт.
         let connected = ServiceStatus::Connected {
             core: CoreKind::Xray,
+            kill_switch: false,
         };
         cache.connected_with(&connected, Some((RoutingPlan::new(Action::Direct), true)));
         assert!(!cache.fresh("vpn:Vpn:true"));

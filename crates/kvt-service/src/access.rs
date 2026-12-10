@@ -121,6 +121,7 @@ mod tests {
     fn connected() -> ServiceStatus {
         ServiceStatus::Connected {
             core: CoreKind::Xray,
+            kill_switch: false,
         }
     }
 

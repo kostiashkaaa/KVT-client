@@ -99,6 +99,11 @@ impl State {
             _ => None,
         };
         let mut status = self.status.clone();
+        // Фактический kill switch — из supervisor: настройка применяется при
+        // переподключении, а прямые пробы окна смотрят на реальность, не на выбор.
+        if let ServiceStatus::Connected { kill_switch, .. } = &mut status {
+            *kill_switch = self.supervisor.kill_switch_active();
+        }
         if let ServiceStatus::Failed {
             reason,
             blocked: true,
@@ -449,7 +454,10 @@ async fn connect(state: &mut State, plan: &ConnectPlan) -> Response {
     state.status = ServiceStatus::Connecting;
     match state.supervisor.start(plan).await {
         Ok(()) => {
-            state.status = ServiceStatus::Connected { core: plan.core };
+            state.status = ServiceStatus::Connected {
+                core: plan.core,
+                kill_switch: state.supervisor.kill_switch_active(),
+            };
             state.status_response()
         }
         Err(e) => {
@@ -594,6 +602,7 @@ mod tests {
         let mut st = state();
         st.status = ServiceStatus::Connected {
             core: kvt_core::core_select::CoreKind::Xray,
+            kill_switch: false,
         };
         reconnect_or_cancel(&mut st, std::future::ready(())).await;
         assert!(matches!(st.status, ServiceStatus::Disconnected));

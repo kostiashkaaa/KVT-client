@@ -238,10 +238,14 @@ pub enum SkipReason {
     KillSwitch,
 }
 
-/// Какие пути проверять и почему остальные пропущены. Kill switch важен только
-/// при работающем VPN: без него трафик и так идёт как идёт.
+/// Какие пути проверять и почему остальные пропущены. Kill switch закрывает
+/// прямую пробу и при работающем VPN, и когда он остался от упавшей службы:
+/// окно берёт его фактическое состояние из службы, а не выбор в настройках
+/// (тот применяется при переподключении).
 pub fn plan_paths(running: Running, kill_switch: bool) -> (Vec<Path>, Vec<(Path, SkipReason)>) {
     match running {
+        // Служба упала, kill switch держит интернет: напрямую не пройти, туннеля нет.
+        Running::Off if kill_switch => (Vec::new(), vec![(Path::Direct, SkipReason::KillSwitch)]),
         Running::Off | Running::Zapret => (vec![Path::Direct], Vec::new()),
         Running::Vpn | Running::Hybrid if kill_switch => (
             vec![Path::Tunnel],
@@ -454,6 +458,11 @@ mod tests {
 
         let (probe, _) = plan_paths(Running::Off, false);
         assert_eq!(probe, vec![Path::Direct]);
+
+        // Служба упала, kill switch остался: напрямую не пройти, туннеля нет.
+        let (probe, skipped) = plan_paths(Running::Off, true);
+        assert!(probe.is_empty());
+        assert_eq!(skipped, vec![(Path::Direct, SkipReason::KillSwitch)]);
     }
 
     #[test]

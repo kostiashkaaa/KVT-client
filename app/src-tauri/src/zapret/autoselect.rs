@@ -246,7 +246,8 @@ mod tests {
         assert!(matches!(pickable(None), Err(ZapretError::NoService)));
         assert!(matches!(
             pickable(Some(&ServiceStatus::Connected {
-                core: CoreKind::Xray
+                core: CoreKind::Xray,
+                kill_switch: false
             })),
             Err(ZapretError::VpnConnected)
         ));

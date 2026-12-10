@@ -685,6 +685,7 @@ mod tests {
     fn transitions_do_not_restart_the_proxy() {
         let connected = ServiceStatus::Connected {
             core: CoreKind::Xray,
+            kill_switch: false,
         };
         assert_eq!(want(true, Some(&connected)), Want::Run);
         assert_eq!(

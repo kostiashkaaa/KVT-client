@@ -101,11 +101,20 @@ fn report(
     }
 }
 
-/// Что сейчас работает и включён ли kill switch. Пользуется и «Проверить VPN»
-/// (`vpncheck`): пути и подписи у проверок одни и те же.
+/// Что сейчас работает и какой kill switch **фактически** держит интернет.
+/// Пользуется и «Проверить VPN» (`vpncheck`): пути и подписи у проверок одни и
+/// те же. Kill switch — из состояния службы, не из настроек: настройка
+/// применяется при переподключении, и проба «напрямую» закрыта тем, что
+/// работает сейчас (в том числе оставшимся от упавшей службы).
 pub(crate) async fn detect(state: &AppState) -> (Running, bool) {
-    let kill_switch = state.choice.lock().map(|c| c.kill_switch).unwrap_or(false);
-    let running = match crate::query_status().await.ok().flatten() {
+    let status = crate::query_status().await.ok().flatten();
+    let kill_switch = match &status {
+        Some(ServiceStatus::Connected { kill_switch, .. }) => *kill_switch,
+        // Служба упала, а kill switch остался и держит интернет.
+        Some(ServiceStatus::Failed { blocked: true, .. }) => true,
+        _ => state.choice.lock().map(|c| c.kill_switch).unwrap_or(false),
+    };
+    let running = match status {
         Some(ServiceStatus::Connected { .. }) => {
             let hybrid = crate::services::connected_plan(state).is_some_and(|(_, h)| h);
             if hybrid {

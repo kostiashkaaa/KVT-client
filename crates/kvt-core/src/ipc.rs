@@ -301,6 +301,11 @@ pub enum ServiceStatus {
     Connecting,
     Connected {
         core: CoreKind,
+        /// Kill switch **фактически** держит интернет (WFP), а не выбор в настройках:
+        /// настройка применяется при переподключении, и прямые пробы окна честно
+        /// говорят «закрыт kill switch», пока служба не переподключена.
+        #[serde(default)]
+        kill_switch: bool,
     },
     /// Работает только zapret (без VPN).
     Zapret {

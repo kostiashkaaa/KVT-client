@@ -112,7 +112,13 @@ export async function quickCheck(
 export type ServiceStatus =
   | { state: "disconnected" }
   | { state: "connecting" }
-  | { state: "connected"; core: "xray" | "sing-box" | "sing-box-awg" }
+  | {
+      state: "connected";
+      core: "xray" | "sing-box" | "sing-box-awg";
+      /** Kill switch фактически держит интернет (WFP), а не выбор в настройках:
+       *  тот применяется при переподключении. Может отсутствовать у старой службы. */
+      killSwitch?: boolean;
+    }
   | { state: "zapret"; strategy: string }
   /** `blocked` — ядро остановилось, а kill switch держит интернет закрытым. */
   | { state: "failed"; reason: string; blocked?: boolean };
