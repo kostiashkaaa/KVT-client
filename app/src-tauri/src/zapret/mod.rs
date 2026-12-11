@@ -28,6 +28,7 @@ mod autoselect;
 mod check;
 mod diagnose;
 mod error;
+mod probe;
 mod targets;
 mod watch;
 
@@ -217,6 +218,8 @@ impl ZapretChoice {
             },
             ipset: self.ipset,
             games_only: self.games_only,
+            // Порт подбора ставится отдельно (`pick` во флоте), обычный запуск — 0.
+            probe_port: 0,
             // Служба отвергла бы весь запуск из-за одной испорченной строки в настройках.
             game_hosts: self
                 .game_hosts
@@ -585,10 +588,21 @@ mod tests {
         assert!(check(MAX_SCORE).healthy());
         assert!(check(MAX_SCORE - 2).healthy());
         assert!(!check(MAX_SCORE - 3).healthy());
+    }
+
+    /// Выбор между равными: больше прошедших проб, при равенстве — меньше задержка
+    /// (сравнение из автоподбора — флот и очередь сводят итоги к этому кортежу).
+    #[test]
+    fn best_prefers_more_passed_then_lower_latency() {
+        let better = |a: &Check, b: &Check| {
+            (a.passed, std::cmp::Reverse(a.latency_ms))
+                > (b.passed, std::cmp::Reverse(b.latency_ms))
+        };
         let mut slow = check(10);
         slow.latency_ms = 900;
-        assert!(check(10).better_than(&slow));
-        assert!(check(11).better_than(&check(10)));
+        assert!(better(&check(10), &slow));
+        assert!(better(&check(11), &check(10)));
+        assert!(!better(&slow, &check(10)));
     }
 
     fn info(ok: bool) -> ZapretInfo {

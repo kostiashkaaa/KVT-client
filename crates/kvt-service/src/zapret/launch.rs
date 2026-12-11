@@ -280,6 +280,8 @@ pub async fn start(
             youtube_ws: plan.youtube_ws,
             interface,
             games_only: plan.games_only,
+            // Флот подбора: план с портом — копия ловит только пробы с него.
+            probe_port: (plan.probe_port != 0).then_some(plan.probe_port),
         },
     );
     settle().await;

@@ -79,6 +79,7 @@ fn ctx(ws: YoutubeWs, game: GameFilter, interface: Option<u32>) -> RenderContext
         youtube_ws: ws,
         interface,
         games_only: false,
+        probe_port: None,
     }
 }
 
@@ -190,6 +191,33 @@ fn render_substitutes_only_our_directories() {
     assert!(args.iter().all(|a| !a.contains('%')), "{args:?}");
     let all = render(&s, &ctx(YoutubeWs::Off, GameFilter::All, None));
     assert!(all[0].ends_with("1024-65535"));
+}
+
+/// Режим подбора: у копии не остаётся ни одного фильтра winws2, кроме её
+/// порта — копии флота не пересекаются и не трогают обычный трафик.
+#[test]
+fn render_probe_port_replaces_winws_filters() {
+    let s = parse_bat("general (ALT4)", GENERAL).unwrap();
+    let args = render(
+        &s,
+        &RenderContext {
+            probe_port: Some(40001),
+            ..ctx(YoutubeWs::Off, GameFilter::All, Some(7))
+        },
+    );
+    assert!(args.contains(&"--wf-tcp-out=40001".to_owned()), "{args:?}");
+    assert!(
+        args.iter().filter(|a| a.starts_with("--wf-")).count() == 1,
+        "только фильтр порта: {args:?}"
+    );
+    assert!(
+        args.iter().all(|a| !a.starts_with("--wf-iface")),
+        "интерфейс флоту не нужен (VPN выключен): {args:?}"
+    );
+    // Стратегия не меняется: профили, Lua и свои исключения остаются как были.
+    assert!(args.contains(&r"--hostlist=l\list-general.txt".to_string()));
+    assert!(args.contains(&r"--lua-init=@C:\Program Files\KVT\zapret\lua\blobs.lua".to_string()));
+    assert!(args.iter().all(|a| !a.contains('%')), "{args:?}");
 }
 
 #[test]

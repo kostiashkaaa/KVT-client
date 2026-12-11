@@ -3,7 +3,7 @@
 mod zapret;
 
 pub use zapret::{fetch_zapret_update, install_zapret};
-use zapret::{invalid_zapret, start_zapret};
+use zapret::{invalid_zapret, probe_start, start_zapret};
 
 use crate::session::Session;
 use crate::supervisor::{Shared, Supervisor};
@@ -340,6 +340,11 @@ pub async fn handle(state: &mut State, request: Request) -> Response {
         }
         Request::Connect(plan) => connect(state, &plan).await,
         Request::StartZapret(plan) => start_zapret(state, &plan).await,
+        Request::ZapretProbeStart { plans } => probe_start(state, &plans).await,
+        Request::ZapretProbeStop => {
+            state.supervisor.stop_probe_fleet().await;
+            Response::Ok
+        }
         Request::ZapretUpdate => {
             let vpn = state.supervisor.vpn_running();
             match fetch_zapret_update(&state.shared(), vpn).await {
@@ -747,6 +752,7 @@ mod tests {
                 exclude_domains: vec![],
                 ipset: false,
                 games_only: false,
+                probe_port: 0,
                 game_hosts: vec![],
             }),
         };
@@ -792,6 +798,7 @@ mod tests {
             exclude_domains: vec![],
             ipset: false,
             games_only: false,
+            probe_port: 0,
             game_hosts: vec![],
         };
         // «Отключить» уже пришло: запуск не начинается вовсе.
@@ -823,6 +830,7 @@ mod tests {
                 exclude_domains: vec![],
                 ipset: false,
                 games_only: false,
+                probe_port: 0,
                 game_hosts: vec![],
             };
             let resp = handle(&mut st, Request::StartZapret(Box::new(plan))).await;
@@ -837,6 +845,7 @@ mod tests {
             exclude_domains: vec![],
             ipset: false,
             games_only: false,
+            probe_port: 0,
             game_hosts: vec![],
         };
         let Response::Error { message } =
@@ -861,6 +870,7 @@ mod tests {
             exclude_domains: vec![],
             ipset: false,
             games_only: true,
+            probe_port: 0,
             game_hosts: hosts,
         };
         for bad in [
@@ -886,5 +896,44 @@ mod tests {
             Response::Error { .. }
         ));
         assert_eq!(st.status, ServiceStatus::Disconnected);
+    }
+
+    /// Флот параллельного подбора: порты заданы, различны и в разумном
+    /// диапазоне — иначе копии молча не увидели бы ни одной пробы.
+    #[test]
+    fn bad_probe_fleets_are_rejected_before_spawn() {
+        use super::zapret::{invalid_probe, MAX_PROBE_COPIES};
+
+        let plan = |port: u16| ZapretPlan {
+            strategy: "general".into(),
+            game_filter: Default::default(),
+            tcp_timestamps: false,
+            youtube_ws: Default::default(),
+            domains: vec![],
+            exclude_domains: vec![],
+            ipset: false,
+            games_only: false,
+            probe_port: port,
+            game_hosts: vec![],
+        };
+        // Пусто, порт не задан, вне диапазона, повтор — без запуска чего-либо.
+        for (plans, word) in [
+            (vec![], "список"),
+            (vec![plan(0)], "вне диапазона"),
+            (vec![plan(80)], "вне диапазона"),
+            (vec![plan(40000), plan(40000)], "повторяется"),
+        ] {
+            let message = invalid_probe(&plans);
+            assert!(
+                message.as_deref().is_some_and(|m| m.contains(word)),
+                "{word}: {message:?}"
+            );
+        }
+        assert!(invalid_probe(&[plan(40000), plan(40001)]).is_none());
+        // Слишком много копий — флот ограничен.
+        let many: Vec<ZapretPlan> = (0..MAX_PROBE_COPIES + 1)
+            .map(|i| plan(40000 + i as u16))
+            .collect();
+        assert!(invalid_probe(&many).is_some());
     }
 }

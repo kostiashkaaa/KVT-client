@@ -124,11 +124,6 @@ pub struct Check {
 }
 
 impl Check {
-    pub(super) fn better_than(&self, other: &Check) -> bool {
-        (self.passed, std::cmp::Reverse(self.latency_ms))
-            > (other.passed, std::cmp::Reverse(other.latency_ms))
-    }
-
     pub fn healthy(&self) -> bool {
         self.passed + TOLERANCE >= self.max
     }

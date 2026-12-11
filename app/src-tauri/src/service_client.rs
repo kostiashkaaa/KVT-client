@@ -233,6 +233,11 @@ fn deadline(request: &Request) -> Option<Duration> {
         | Request::Ping { .. }
         | Request::ProbeOpen { .. }
         | Request::ProbeClose => Some(Duration::from_secs(60)),
+        // Флот подбора: копии запускаются по одной с повторами, остановка ждёт
+        // выхода каждой копии и выгрузки WinDivert.
+        Request::ZapretProbeStart { .. } | Request::ZapretProbeStop => {
+            Some(Duration::from_secs(60))
+        }
         // «Восстановить» качает архивы минутами, как обновление zapret.
         Request::Connect(_)
         | Request::StartZapret(_)

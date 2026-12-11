@@ -66,6 +66,7 @@ fn every_flowseal_strategy_is_accepted() {
                     youtube_ws: ws,
                     interface: None,
                     games_only: false,
+                    probe_port: None,
                 },
             );
             assert!(args.iter().all(|a| !a.contains('%')), "{id}: {args:?}");
@@ -196,6 +197,7 @@ fn every_strategy_passes_winws2_dry_run() {
                     youtube_ws: ws,
                     interface,
                     games_only,
+                    probe_port: None,
                 },
             );
             if games_only {

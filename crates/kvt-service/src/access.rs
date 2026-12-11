@@ -141,6 +141,7 @@ mod tests {
             Request::ServiceLog,
             Request::ZapretRepair,
             Request::ComponentsRepair,
+            Request::ZapretProbeStart { plans: vec![] },
         ] {
             assert!(!owner.admit(&bob, &connected(), &request), "{request:?}");
             assert!(owner.admit(&alice, &connected(), &request), "{request:?}");

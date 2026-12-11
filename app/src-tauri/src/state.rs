@@ -36,7 +36,8 @@ pub(crate) struct AppState {
     pub(crate) network: Mutex<Option<netinfo::Network>>,
     /// Идёт автоподбор стратегии zapret и запрошена ли его отмена.
     pub(crate) zapret_picking: std::sync::atomic::AtomicBool,
-    pub(crate) zapret_cancel: std::sync::atomic::AtomicBool,
+    /// Отмена подбора: `Arc`, чтобы задачи параллельных проб видели её между пробами.
+    pub(crate) zapret_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Последняя проверка zapret (ручная, автоматическая или итог подбора).
     pub(crate) zapret_last: Mutex<Option<zapret::CheckRecord>>,
     /// Последний релиз Flowseal и когда его спрашивали.

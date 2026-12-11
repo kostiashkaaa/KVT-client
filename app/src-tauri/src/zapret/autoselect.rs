@@ -1,7 +1,14 @@
-//! Автоподбор стратегии: стратегии по очереди, каждая — проверкой целей; лучшая
-//! запоминается для текущей сети.
+//! Автоподбор стратегии: флот копий winws2 параллельно, каждая — проверкой
+//! «провалов» базовой пробы через свой исходящий порт; лучшая запоминается
+//! для текущей сети. Не поднялся флот — остаток по очереди, как раньше.
 
 use super::*;
+
+/// Копий в партии параллельного подбора.
+const BATCH: usize = 6;
+/// Порты флота. Вне динамического диапазона Windows (49152–65535), чтобы реже
+/// пересекаться с чужими исходящими соединениями.
+const PROBE_PORT_BASE: u16 = 40000;
 
 // ── Автоподбор ──
 
@@ -135,52 +142,143 @@ pub(super) async fn pick(
         Some(baseline.passed),
     );
 
-    let mut best: Option<(Strategy, Check)> = None;
-    let mut tried = Vec::new();
+    let mut best: Option<(Strategy, u32, u64)> = None;
+    let mut tried: Vec<(usize, Tried)> = Vec::new();
     let mut cancelled = false;
     if baseline.passed < max {
-        for (i, strategy) in strategies.iter().enumerate() {
+        // Параллельный подбор проверяет только то, что без zapret не открылось:
+        // остальное открыто и так, и флот копий не тратит на пустое минуты.
+        let gaps = probe::Gaps::from_check(&baseline);
+        let gap_max = gaps.max();
+        let better = |best: &Option<(Strategy, u32, u64)>, passed: u32, latency: u64| {
+            best.as_ref().is_none_or(|(_, p, l)| {
+                (passed, std::cmp::Reverse(latency)) > (*p, std::cmp::Reverse(*l))
+            })
+        };
+        let mut batch_start = 0usize;
+        // Сколько стратегий ушло в параллельные партии: остаток — по очереди.
+        let mut parallel_done = 0usize;
+        'parallel: for batch in strategies.chunks(BATCH) {
             if state.zapret_cancel.load(Ordering::SeqCst) || acted() {
                 cancelled = true;
                 break;
             }
-            progress(i + 1, strategy.title.clone(), None);
-            let mut plan = choice.plan(network.as_deref());
-            plan.strategy = strategy.id.clone();
-            if call(Request::StartZapret(Box::new(plan))).await.is_err() {
-                progress(i + 1, strategy.title.clone(), Some(0));
-                tried.push(Tried {
-                    id: strategy.id.clone(),
-                    title: strategy.title.clone(),
-                    passed: 0,
+            // Копии летят параллельно: прогресс по каждой до результата.
+            for (k, s) in batch.iter().enumerate() {
+                progress(batch_start + k + 1, s.title.clone(), None);
+            }
+            // Порт занят чужой программой — стратегия осталась бы «не проверена»:
+            // честнее пустить её по очереди.
+            let mut plans = Vec::with_capacity(batch.len());
+            for (k, s) in batch.iter().enumerate() {
+                let port = PROBE_PORT_BASE + k as u16;
+                if !probe::port_is_free(port).await {
+                    break 'parallel;
+                }
+                let mut plan = choice.plan(network.as_deref());
+                plan.strategy = s.id.clone();
+                plan.probe_port = port;
+                plans.push(plan);
+            }
+            if call(Request::ZapretProbeStart { plans }).await.is_err() {
+                // Служба не подняла флот (нет прав, драйвер занят, другая версия):
+                // оставшиеся стратегии — по очереди, как раньше.
+                tracing::warn!("zapret: флот не поднялся — подбор по очереди");
+                break 'parallel;
+            }
+            // Копии работают параллельно, пробы одной стратегии — подряд через её порт.
+            let cancel = state.zapret_cancel.clone();
+            let mut set = tokio::task::JoinSet::new();
+            for (k, s) in batch.iter().enumerate() {
+                let port = PROBE_PORT_BASE + k as u16;
+                let gaps = gaps.clone();
+                let cancel = cancel.clone();
+                let title = s.title.clone();
+                set.spawn(async move {
+                    let (passed, latency) = probe::measure_gaps(kind, &gaps, port, &cancel).await;
+                    (k, title, passed, latency)
                 });
-                continue;
             }
-            let check = measure(kind).await;
-            progress(i + 1, strategy.title.clone(), Some(check.passed));
-            tried.push(Tried {
-                id: strategy.id.clone(),
-                title: strategy.title.clone(),
-                passed: check.passed,
-            });
-            let full = check.passed == max;
-            if best.as_ref().is_none_or(|(_, b)| check.better_than(b)) {
-                best = Some((strategy.clone(), check));
+            let mut batch_full = false;
+            while let Some(Ok((k, title, passed, latency))) = set.join_next().await {
+                progress(batch_start + k + 1, title.clone(), Some(passed));
+                tried.push((
+                    batch_start + k,
+                    Tried {
+                        id: batch[k].id.clone(),
+                        title,
+                        passed,
+                    },
+                ));
+                if better(&best, passed, latency) {
+                    best = Some((batch[k].clone(), passed, latency));
+                }
+                if passed == gap_max {
+                    batch_full = true;
+                }
             }
-            if full {
+            let _ = call(Request::ZapretProbeStop).await;
+            parallel_done = batch_start + batch.len();
+            if batch_full {
                 break;
+            }
+            if state.zapret_cancel.load(Ordering::SeqCst) || acted() {
+                cancelled = true;
+                break;
+            }
+            batch_start += batch.len();
+        }
+        // Последовательный остаток: флот не поднялся, порт занят, копия упала.
+        if !cancelled {
+            for (i, strategy) in strategies.iter().enumerate().skip(parallel_done) {
+                if state.zapret_cancel.load(Ordering::SeqCst) || acted() {
+                    cancelled = true;
+                    break;
+                }
+                progress(i + 1, strategy.title.clone(), None);
+                let mut plan = choice.plan(network.as_deref());
+                plan.strategy = strategy.id.clone();
+                if call(Request::StartZapret(Box::new(plan))).await.is_err() {
+                    progress(i + 1, strategy.title.clone(), Some(0));
+                    tried.push((
+                        i,
+                        Tried {
+                            id: strategy.id.clone(),
+                            title: strategy.title.clone(),
+                            passed: 0,
+                        },
+                    ));
+                    continue;
+                }
+                let check = measure(kind).await;
+                let (passed, latency) = gaps.passed_in(&check);
+                progress(i + 1, strategy.title.clone(), Some(passed));
+                tried.push((
+                    i,
+                    Tried {
+                        id: strategy.id.clone(),
+                        title: strategy.title.clone(),
+                        passed,
+                    },
+                ));
+                if better(&best, passed, latency) {
+                    best = Some((strategy.clone(), passed, latency));
+                }
+                if passed == gap_max {
+                    break;
+                }
             }
         }
     }
-    // Стратегия, которая не лучше, чем без zapret, не нужна.
-    let best = best.filter(|(_, c)| c.passed > baseline.passed);
+    // Стратегия, которая не открыла ни одного «провала», не нужна.
+    let best = best.filter(|(_, passed, _)| *passed > 0);
     if acted() {
         // Служба уже работает так, как решил пользователь, — не останавливаем её.
         crate::tray::refresh(app).await;
         return Err(ZapretError::Interrupted);
     }
 
-    if let Some((strategy, _)) = &best {
+    if let Some((strategy, ..)) = &best {
         crate::update_choice(app, |c| {
             // Режим мог смениться за время подбора — итог идёт туда, для чего подбирали.
             if let Some(key) = &network {
@@ -196,8 +294,19 @@ pub(super) async fn pick(
         let _ = app.emit(watchdog::CHOICE_EVENT, ());
     }
 
-    // Возвращаем как было: zapret работал — запускаем его с новой стратегией.
+    // Возвращаем как было. Победителя после запуска проверяем целиком: это и
+    // честная запись для «Проверки», и подтверждение подбора — флот гонял только
+    // «провалы», а заодно видно, не рвёт ли стратегия то, что и так работало.
     let restart = matches!(before, Some(ServiceStatus::Zapret { .. }));
+    let _ = call(Request::Disconnect).await;
+    let mut verified: Option<Check> = None;
+    if let Some((strategy, ..)) = &best {
+        let mut plan = choice.plan(network.as_deref());
+        plan.strategy = strategy.id.clone();
+        if call(Request::StartZapret(Box::new(plan))).await.is_ok() {
+            verified = Some(measure(kind).await);
+        }
+    }
     let _ = call(Request::Disconnect).await;
     if restart {
         let plan = state
@@ -209,11 +318,19 @@ pub(super) async fn pick(
         let _ = call(Request::StartZapret(Box::new(plan))).await;
     }
     crate::tray::refresh(app).await;
-    if let Some((strategy, check)) = &best {
+    if let Some((strategy, ..)) = &best {
+        let check = verified.unwrap_or(Check {
+            kind,
+            targets: Vec::new(),
+            downloads: Vec::new(),
+            passed: 0,
+            max,
+            latency_ms: 0,
+        });
         let record = CheckRecord {
             at: now_unix(),
-            strategy: restart.then(|| strategy.id.clone()),
-            check: check.clone(),
+            strategy: Some(strategy.id.clone()),
+            check,
         };
         if let Ok(mut last) = state.zapret_last.lock() {
             *last = Some(record.clone());
@@ -221,16 +338,19 @@ pub(super) async fn pick(
         let _ = app.emit(CHECK_EVENT, &record);
     }
 
+    tried.sort_by_key(|(i, _)| *i);
     Ok(PickResult {
         kind,
-        best_title: best.as_ref().map(|(s, _)| s.title.clone()),
-        score: best.as_ref().map_or(baseline.passed, |(_, c)| c.passed),
-        best: best.map(|(s, _)| s.id),
+        best_title: best.as_ref().map(|(s, ..)| s.title.clone()),
+        score: best
+            .as_ref()
+            .map_or(baseline.passed, |(_, passed, _)| *passed),
+        best: best.map(|(s, ..)| s.id),
         max,
         baseline: baseline.passed,
         tested: tried.len(),
         cancelled,
-        tried,
+        tried: tried.into_iter().map(|(_, t)| t).collect(),
     })
 }
 

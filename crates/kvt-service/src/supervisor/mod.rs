@@ -145,6 +145,9 @@ pub struct Supervisor {
     /// `set_zapret`: его pid читают команды без блокировки (`Shared`).
     zapret: Option<crate::zapret::Winws>,
     zapret_pid: Arc<AtomicU32>,
+    /// Флот копий параллельного подбора: каждая ловит только свой исходящий
+    /// порт (окно привязывает пробу к нему). Живёт только во время подбора.
+    probe_fleet: Vec<crate::zapret::Winws>,
     log: Log,
     issues: Issues,
     /// Последний план подключения — для переподключения по ошибке ядра.
@@ -181,6 +184,7 @@ impl Supervisor {
             running: None,
             kill_switch: None,
             zapret: None,
+            probe_fleet: Vec::new(),
             zapret_pid: Arc::default(),
             log: Log::default(),
             issues: Issues::default(),
@@ -563,6 +567,42 @@ impl Supervisor {
         Ok(strategy)
     }
 
+    /// Флот копий параллельного подбора (`ZapretProbeStart`): каждая копия —
+    /// план с исходящим портом, winws2 ловит только пробы окна с него. Статус
+    /// службы не меняется — окно само знает, что идёт подбор.
+    pub async fn start_probe_fleet(&mut self, plans: &[ZapretPlan]) -> Result<(), ConnectError> {
+        if !crate::win::is_elevated() {
+            return Err(ConnectError::NoRightsZapret);
+        }
+        for plan in plans {
+            let winws = crate::zapret::start(
+                &self.paths,
+                plan,
+                &plan.domains,
+                &crate::zapret::ServerAddresses::default(),
+                None,
+                &self.log,
+            )
+            .await?;
+            tracing::info!(strategy = %winws.strategy, port = plan.probe_port, "копия флота запущена");
+            self.probe_fleet.push(winws);
+        }
+        Ok(())
+    }
+
+    /// Остановить флот (`ZapretProbeStop`, отмена, «Отключить») и дождаться
+    /// выгрузки WinDivert: следующая партия не споткнётся о FWP_E_IN_USE.
+    pub async fn stop_probe_fleet(&mut self) {
+        let fleet = std::mem::take(&mut self.probe_fleet);
+        if !fleet.is_empty() {
+            for winws in fleet {
+                winws.stop().await;
+            }
+            crate::zapret::settle().await;
+            tracing::info!("флот подбора остановлен");
+        }
+    }
+
     pub fn paths(&self) -> &Paths {
         &self.paths
     }
@@ -597,6 +637,9 @@ impl Supervisor {
             let _ = running.child.kill().await;
             tracing::info!("ядро остановлено");
         }
+        // Флот подбора живёт только во время него, но «Отключить» или выход
+        // службы не должны оставлять копии перехватчиками проб.
+        self.stop_probe_fleet().await;
         if self.stop_zapret().await {
             tracing::info!("zapret остановлен");
         }

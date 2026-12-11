@@ -51,6 +51,12 @@ pub struct RenderContext<'a> {
     /// голос Discord — нет. YouTube и Discord тогда идут как есть (например, через VPN
     /// на роутере), YouTube WS не подставляется.
     pub games_only: bool,
+    /// Исходящий порт параллельного подбора: все фильтры winws2 (`--wf-*`)
+    /// заменяются на этот один порт. Копия перехватывает только пробы окна с
+    /// этого порта — обычный трафик не трогает и с другими копиями флота не
+    /// пересекается. `--wf-tcp-out` совпадает и по исходному порту, и по порту
+    /// адресата (фильтр `SrcPort`/`DstPort` в winws2).
+    pub probe_port: Option<u16>,
 }
 
 /// Значение флага-ссылки на шаблон: `--template=i` → `i`.
@@ -95,7 +101,8 @@ fn by_address(profile: &[String], templates: &HashMap<String, Vec<String>>) -> b
 /// VPN-сервером, SNI которого совпал с доменом из списка, попадало бы под стратегию.
 pub fn render(strategy: &Strategy, ctx: &RenderContext<'_>) -> Vec<String> {
     let mut out = Vec::with_capacity(strategy.args.len() + 32);
-    if let Some(index) = ctx.interface {
+    // Флоту подбора интерфейс не нужен: VPN выключен, TUN нет.
+    if let Some(index) = ctx.interface.filter(|_| ctx.probe_port.is_none()) {
         out.push(format!("--wf-iface={index}"));
     }
     let args: Vec<String> = strategy
@@ -113,7 +120,12 @@ pub fn render(strategy: &Strategy, ctx: &RenderContext<'_>) -> Vec<String> {
                 .replace(GAME_TCP, ctx.game.tcp())
                 .replace(GAME_UDP, ctx.game.udp())
         })
+        // Флот подбора: свои фильтры winws2 не нужны — копия ловит только свой порт.
+        .filter(|a| ctx.probe_port.is_none_or(|_| !a.starts_with("--wf-")))
         .collect();
+    if let Some(port) = ctx.probe_port {
+        out.push(format!("--wf-tcp-out={port}"));
+    }
     let hostlist_exclude = format!("--hostlist-exclude={}list-exclude-user.txt", ctx.lists);
     let ipset_exclude = format!("--ipset-exclude={}ipset-exclude-user.txt", ctx.lists);
 

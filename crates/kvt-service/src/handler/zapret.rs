@@ -2,6 +2,10 @@
 
 use super::{Shared, State};
 use kvt_core::ipc::{Response, ServiceStatus, ZapretPlan};
+use std::collections::HashSet;
+
+/// Сколько копий winws2 может идти в одной партии подбора.
+pub const MAX_PROBE_COPIES: usize = 16;
 
 /// Проверка до запуска чего-либо: имя стратегии и домены — без путей и спецсимволов.
 pub(super) fn invalid_zapret(plan: &ZapretPlan) -> Option<String> {
@@ -124,4 +128,81 @@ pub(super) async fn start_zapret(state: &mut State, plan: &ZapretPlan) -> Respon
             Response::Error { message }
         }
     }
+}
+
+/// Флот параллельного подбора (`ZapretProbeStart`): копии со своими портами.
+/// VPN и основной zapret должны быть выключены — окно делает это само, но
+/// чужой приказ не должен получить два перехватчика на одном трафике.
+pub(super) async fn probe_start(state: &mut State, plans: &[ZapretPlan]) -> Response {
+    if state.supervisor.vpn_running() {
+        return Response::Error {
+            message: kvt_core::i18n::tr(
+                "VPN работает — параллельный подбор запускается без него",
+                "The VPN is running — parallel picking starts without it",
+            )
+            .into(),
+        };
+    }
+    if state.supervisor.zapret_pid().is_some() {
+        return Response::Error {
+            message: kvt_core::i18n::tr(
+                "Сначала отключите zapret: копии подбора не должны делить трафик с ним",
+                "Turn zapret off first: picking copies must not share traffic with it",
+            )
+            .into(),
+        };
+    }
+    if let Some(message) = invalid_probe(plans) {
+        return Response::Error { message };
+    }
+    match state.supervisor.start_probe_fleet(plans).await {
+        Ok(()) => Response::Ok,
+        Err(e) => {
+            // Половина флота могла запуститься: не оставляем частичный флот.
+            state.supervisor.stop_probe_fleet().await;
+            Response::Error {
+                message: e.to_string(),
+            }
+        }
+    }
+}
+
+/// Планы флота до запуска: порты заданы, в разумном диапазоне и без повторов,
+/// стратегии знакомые.
+pub(super) fn invalid_probe(plans: &[ZapretPlan]) -> Option<String> {
+    if plans.is_empty() {
+        return Some(kvt_core::i18n::tr("пустой список копий", "empty fleet list").into());
+    }
+    if plans.len() > MAX_PROBE_COPIES {
+        return Some(kvt_core::trf!(
+            "копий больше {}",
+            "more than {} copies",
+            MAX_PROBE_COPIES
+        ));
+    }
+    let mut ports = HashSet::new();
+    for plan in plans {
+        if !(1024..=65535).contains(&plan.probe_port) {
+            return Some(kvt_core::trf!(
+                "порт {} вне диапазона 1024–65535",
+                "port {} is outside the 1024-65535 range",
+                plan.probe_port
+            ));
+        }
+        if !ports.insert(plan.probe_port) {
+            return Some(kvt_core::trf!(
+                "порт {} повторяется",
+                "port {} repeats",
+                plan.probe_port
+            ));
+        }
+        if !kvt_core::zapret::valid_id(&plan.strategy) {
+            return Some(kvt_core::trf!(
+                "неизвестная стратегия «{}»",
+                "unknown strategy “{}”",
+                plan.strategy
+            ));
+        }
+    }
+    None
 }
