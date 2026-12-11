@@ -1,6 +1,7 @@
 //! Разбор ссылок и тел подписок. Вход недоверенный: никаких паник, лимиты на
 //! размер, ошибки не содержат секретов из исходной строки.
 
+mod amnezia;
 mod anytls;
 mod body;
 mod check;
@@ -93,26 +94,20 @@ pub struct SubscriptionContent {
 /// Разбирает одну ссылку `scheme://...`.
 pub fn parse_uri(input: &str) -> Result<Entry, ParseError> {
     let input = input.trim();
-    // Ссылка `kvt-wg://` несёт целый `.conf`, и ей положен больший предел.
-    let is_wireguard = input
-        .as_bytes()
-        .get(..wireguard::SCHEME.len() + 3)
-        .is_some_and(|p| {
-            let (name, rest) = p.split_at(wireguard::SCHEME.len());
-            name.eq_ignore_ascii_case(wireguard::SCHEME.as_bytes()) && rest == b"://"
-        });
-    let limit = if is_wireguard {
-        wireguard::MAX_LINK_LEN
-    } else {
-        MAX_URI_LEN
-    };
-    if input.len() > limit {
-        return Err(ParseError::TooLong);
-    }
     let scheme = input
         .split_once("://")
         .map(|(s, _)| s.to_ascii_lowercase())
         .ok_or(ParseError::InvalidUrl)?;
+    // `kvt-wg://`, `wireguard://` несут целый `.conf` в base64, `vpn://` —
+    // сжатый JSON Amnezia: им положены большие пределы, чем обычной ссылке.
+    let limit = match scheme.as_str() {
+        wireguard::SCHEME | wireguard::PUBLIC_SCHEME => wireguard::MAX_LINK_LEN,
+        amnezia::SCHEME => amnezia::MAX_LINK_LEN,
+        _ => MAX_URI_LEN,
+    };
+    if input.len() > limit {
+        return Err(ParseError::TooLong);
+    }
 
     let server = match scheme.as_str() {
         "vless" => vless::parse(input)?,
@@ -126,7 +121,10 @@ pub fn parse_uri(input: &str) -> Result<Entry, ParseError> {
         // Только ссылки вида прокси (логин и пустой путь); сайт или подписка — ошибка
         // «неизвестная схема», как раньше.
         "http" | "https" => http::parse(input)?,
-        wireguard::SCHEME => wireguard::parse_link(input)?,
+        wireguard::SCHEME => wireguard::parse_link(input, wireguard::SCHEME)?,
+        wireguard::PUBLIC_SCHEME => wireguard::parse_link(input, wireguard::PUBLIC_SCHEME)?,
+        // Экспорт приложения Amnezia: сжатый JSON с контейнерами.
+        amnezia::SCHEME => amnezia::parse_link(input)?,
         other => {
             let shown: String = other.chars().take(16).collect();
             return Err(ParseError::UnknownScheme(shown));
@@ -315,6 +313,25 @@ mod tests {
         assert_eq!(a.servers, b.servers);
         assert_eq!(a.servers.len(), 2);
         assert!(a.errors.is_empty());
+    }
+
+    /// Обрывок `.conf` без `[Interface]` раньше терялся среди строк без ссылок
+    /// молча — теперь у него есть причина.
+    #[test]
+    fn partial_conf_gets_a_reason_not_silence() {
+        let body =
+            "[Peer]\nPublicKey = abc\nEndpoint = 203.0.113.5:51820\nAllowedIPs = 0.0.0.0/0\n";
+        let out = parse_subscription_body(body);
+        assert!(out.servers.is_empty());
+        let (_, err) = out.errors.first().expect("ожидалась причина");
+        match err {
+            ParseError::Unsupported(reason) => {
+                assert!(reason.contains("[Interface]"), "{reason}");
+                let en = crate::i18n::with(crate::i18n::Lang::En, || err.to_string());
+                assert!(en.contains("[Interface]"), "{en}");
+            }
+            other => panic!("ожидалась понятная причина: {other:?}"),
+        }
     }
 
     /// Ручная группа: base64 и ссылки вставлены в разное время — видны все серверы.

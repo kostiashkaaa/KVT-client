@@ -12,6 +12,8 @@ license = "GPL-3.0-or-later"
 kvt-core = { path = "crates/kvt-core" }
 anyhow = "1"
 base64 = "0.22"
+# zlib для ссылок vpn:// (Amnezia): тело — base64url от Qt-сжатого JSON.
+miniz_oxide = "0.8"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -221,6 +221,30 @@ impl Server {
                     "some .conf parameters aren't applied — if the connection doesn't come up, compare them with the server",
                 ));
             }
+            // KVT ведёт в туннель весь интернет, а пиру отдаёт только `AllowedIPs`:
+            // уже, чем весь интернет, — часть адресов через VPN не пойдёт.
+            let covered = |net: &str| {
+                wg.peers
+                    .iter()
+                    .any(|p| p.allowed_ips.iter().any(|ip| ip == net))
+            };
+            let (v4, v6) = (covered("0.0.0.0/0"), covered("::/0"));
+            if !v4 && !v6 {
+                out.push(crate::i18n::tr(
+                    "AllowedIPs не покрывают весь интернет: трафик вне списка не пойдёт через VPN",
+                    "AllowedIPs don't cover the whole internet: traffic outside the list won't go through the VPN",
+                ));
+            } else if !v4 {
+                out.push(crate::i18n::tr(
+                    "AllowedIPs не покрывают IPv4: эти адреса не пойдут через VPN",
+                    "AllowedIPs don't cover IPv4: those addresses won't go through the VPN",
+                ));
+            } else if !v6 {
+                out.push(crate::i18n::tr(
+                    "AllowedIPs не покрывают IPv6: эти адреса не пойдут через VPN",
+                    "AllowedIPs don't cover IPv6: those addresses won't go through the VPN",
+                ));
+            }
         }
         // `insecure` из ссылки провайдера отключает проверку сертификата: активный
         // посредник (ТСПУ, провайдер) может перехватить рукопожатие и весь трафик.

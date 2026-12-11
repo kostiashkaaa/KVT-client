@@ -8,6 +8,9 @@ license.workspace = true
 
 [dependencies]
 base64.workspace = true
+# zlib (распаковка) для ссылок vpn:// (Amnezia): тело — base64url от Qt-сжатого
+# JSON, а сжатие делает приложение Amnezia (`qCompress`: 4 байта размера + zlib).
+miniz_oxide.workspace = true
 percent-encoding.workspace = true
 # DoH для имён серверов при проверке (`dns::names`). Schannel, как у окна и службы.
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "native-tls-alpn", "http2"] }

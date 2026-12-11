@@ -58,6 +58,18 @@ fn parse_chunk(
         }
         return text.lines().count();
     }
+    // Обрывок `.conf` без `[Interface]` (не скопировался целиком, обрезался
+    // буфер): без причины он терялся молча среди строк без ссылок.
+    if wireguard::looks_partial_conf(text) {
+        out.errors.push((
+            offset + 1,
+            ParseError::Unsupported(crate::i18n::tr(
+                "конфиг WireGuard/AmneziaWG без раздела [Interface] — проверьте, скопировался ли файл целиком",
+                "a WireGuard/AmneziaWG config without the [Interface] section — check that the whole file was copied",
+            )),
+        ));
+        return text.lines().count();
+    }
 
     let is_json = text.starts_with('{') || text.starts_with('[');
     // Конфиги sing-box и Xray: номер «строки» в ошибках — номер подключения или

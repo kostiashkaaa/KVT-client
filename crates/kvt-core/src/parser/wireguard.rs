@@ -24,6 +24,9 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 pub(super) const SCHEME: &str = "kvt-wg";
+/// Публичная схема `wireguard://` (base64-текст `.conf`): принимаем как нашу
+/// `kvt-wg://` — так ссылки из других инструментов работают без правки.
+pub(super) const PUBLIC_SCHEME: &str = "wireguard";
 /// Предел текста `.conf`: `I1`–`I5` бывают в несколько килобайт, больше — мусор.
 pub(super) const MAX_CONF_LEN: usize = 64 * 1024;
 /// Предел ссылки `kvt-wg://` (base64 раздувает текст на треть).
@@ -41,6 +44,54 @@ fn bad(field: &'static str) -> ParseError {
 /// Похоже ли на `.conf`: есть строка `[Interface]`.
 pub fn looks_like_conf(text: &str) -> bool {
     conf_lines(text).any(is_interface_header)
+}
+
+/// Ключи словаря `.conf`: по ним вставку узнают как неполный конфиг.
+const CONF_KEYS: [&str; 17] = [
+    "privatekey",
+    "publickey",
+    "presharedkey",
+    "allowedips",
+    "endpoint",
+    "address",
+    "dns",
+    "mtu",
+    "listenport",
+    "fwmark",
+    "table",
+    "preup",
+    "postup",
+    "predown",
+    "postdown",
+    "saveconfig",
+    "persistentkeepalive",
+];
+
+/// Похоже на `.conf` WireGuard/AmneziaWG **без** раздела `[Interface]`: строки
+/// `ключ = значение` из его словаря или заголовок `[Peer]`. Такая вставка в
+/// списке ссылок терялась молча — теперь у пользователя есть причина, а не
+/// «серверов не найдено».
+pub fn looks_partial_conf(text: &str) -> bool {
+    for raw in conf_lines(text) {
+        let line = raw.trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let line = line.split('#').next().unwrap_or("").trim();
+        if let Some(header) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            if header.trim().eq_ignore_ascii_case("peer") {
+                return true;
+            }
+            continue;
+        }
+        if let Some((key, _)) = line.split_once('=') {
+            let key = key.trim().to_ascii_lowercase();
+            if CONF_KEYS.contains(&key.as_str()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Строки `.conf`: кроме `\n` и `\r\n`, бывает одиночный `\r` (старые редакторы,
@@ -107,11 +158,12 @@ pub(super) fn to_link(conf: &str) -> String {
     format!("{SCHEME}://{}", URL_SAFE_NO_PAD.encode(text.trim()))
 }
 
-/// `kvt-wg://<base64>` и `kvt-wg://<base64>#название`: фрагмент (его ставит `with_name`
-/// при переименовании) важнее комментария из самого `.conf`.
-pub(super) fn parse_link(input: &str) -> Result<Server, ParseError> {
+/// `kvt-wg://<base64>` и `wireguard://<base64>` с необязательным `#названием`
+/// (фрагмент — его ставит `with_name` при переименовании) важнее комментария из
+/// самого `.conf`. Обе схемы несут текст `.conf` в base64.
+pub(super) fn parse_link(input: &str, scheme: &str) -> Result<Server, ParseError> {
     let rest = input
-        .get(SCHEME.len() + 3..)
+        .get(scheme.len() + 3..)
         .ok_or(ParseError::InvalidUrl)?;
     let (body, fragment) = rest.split_once('#').unwrap_or((rest, ""));
     let bytes = decode_base64_lenient(body).ok_or(ParseError::InvalidUrl)?;
@@ -411,6 +463,34 @@ mod tests {
         format!(
             "[Interface]\nPrivateKey = {KEY}\nAddress = 10.8.0.2/32, fd00::2/128\nDNS = 10.8.0.1, 1.1.1.1\nMTU = 1380\n\n[Peer]\nPublicKey = {KEY2}\nPresharedKey = {PSK}\nEndpoint = vpn.example.com:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n"
         )
+    }
+
+    /// Публичная схема `wireguard://` (base64 `.conf`) — та же `kvt-wg://`.
+    #[test]
+    fn public_wireguard_scheme_is_accepted() {
+        let link = to_link(&wg_conf()).replace("kvt-wg://", "wireguard://");
+        let Entry::Server(s) = parse_uri(&link).unwrap() else {
+            panic!("ожидался сервер")
+        };
+        assert_eq!(*s, parse_conf(&wg_conf()).unwrap());
+    }
+
+    /// `AllowedIPs` уже, чем весь интернет: часть адресов не пойдёт через VPN —
+    /// предупреждение при добавлении, а не молчаливое недоумение после.
+    #[test]
+    fn allowed_ips_gap_is_warned() {
+        let v4_only = wg_conf().replace("AllowedIPs = 0.0.0.0/0, ::/0", "AllowedIPs = 0.0.0.0/0");
+        let s = parse_conf(&v4_only).unwrap();
+        assert!(
+            s.warnings().iter().any(|w| w.contains("IPv6")),
+            "{:?}",
+            s.warnings()
+        );
+        let both = wg_conf().replace(
+            "AllowedIPs = 0.0.0.0/0, ::/0",
+            "AllowedIPs = 0.0.0.0/0, ::/0, 10.0.0.0/8",
+        );
+        assert!(parse_conf(&both).unwrap().warnings().is_empty());
     }
 
     fn wg_of(s: &Server) -> &WireGuard {
