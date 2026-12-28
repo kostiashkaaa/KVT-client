@@ -5,7 +5,7 @@ use crate::dirs::{secure_dir, Paths};
 
 use super::bundle::{active_bundle, scan_strategies, verify_code};
 use super::stage::copy_files;
-use super::system::wait_driver_released;
+use super::system::{wait_driver_ready, wait_driver_released};
 use super::ZapretError;
 use super::{CREATE_NO_WINDOW, MAX_LIST};
 use crate::supervisor::{spawn_supervised, Log, ProcessError};
@@ -28,8 +28,9 @@ pub struct Winws {
 
 /// Сколько ждать выхода winws2 после `kill`.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
-/// После остановки своего winws2 новый ждёт, пока выгрузится драйвер, не дольше этого.
-const DRIVER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Сколько ждать, пока драйвер WinDivert освободится после остановки, не дольше этого.
+/// В журнале System выгрузка после закрытия handle занимала до 16–20 с.
+const DRIVER_TIMEOUT: Duration = Duration::from_secs(20);
 /// Остановка старше этого — драйвер давно выгружен или его держит другая программа.
 const RECENT_STOP: Duration = Duration::from_secs(15);
 /// Пауза перед повтором, если winws2 не открыл WinDivert.
@@ -37,10 +38,11 @@ const RETRY_PAUSE: Duration = Duration::from_secs(1);
 
 /// Когда последний раз завершился (или был остановлен) winws2 KVT.
 ///
-/// WinDivert помечен на удаление сразу после запуска и выгружается, когда закрыт
-/// последний handle, — асинхронно. Новый winws2, запущенный в это время, получает
-/// «windivert: error opening filter» (FWP_E_IN_USE). Отметку ставит `Drop`: так её не
-/// пропустит ни один путь остановки, включая падение самого winws2.
+/// winws2 помечает службу WinDivert на удаление, но драйвер выгружается только после
+/// остановки службы. Поэтому после выхода winws2 служба может ещё оставаться — если
+/// она работает (Running), новый winws2 откроет тот же драйвер сразу; ждём, только
+/// если служба застряла в остановке. Отметку ставит `Drop`: её не пропустит ни один
+/// путь остановки, включая падение самого winws2.
 static LAST_STOP: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub(super) fn mark_stopped() {
@@ -57,11 +59,11 @@ fn stopped_recently() -> bool {
         .is_some_and(|t| t.elapsed() < RECENT_STOP)
 }
 
-/// Если winws2 KVT недавно остановлен — дождаться, пока выгрузится драйвер: до этого
-/// новый winws2 не откроет WinDivert, а `WinDivert64.sys` комплекта занят.
+/// Если winws2 KVT недавно остановлен — дождаться, пока служба WinDivert не застрянет
+/// в остановке (работающий драйвер новый winws2 переиспользует без ожидания).
 pub async fn settle() {
     if stopped_recently() {
-        wait_driver_released(DRIVER_TIMEOUT).await;
+        wait_driver_ready(DRIVER_TIMEOUT).await;
     }
 }
 

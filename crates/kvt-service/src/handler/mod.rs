@@ -122,6 +122,16 @@ impl State {
 
     pub async fn shutdown(&mut self) {
         self.supervisor.stop().await;
+        // Драйвер WinDivert не выгружается сам после выхода winws2 и не даёт
+        // установщику заменить WinDivert64.sys — останавливаем его при выходе службы.
+        let paths = self.supervisor.paths().clone();
+        match tokio::task::spawn_blocking(move || crate::zapret::remove_driver_if_unused(&paths))
+            .await
+        {
+            Ok(Ok(())) => tracing::info!("драйвер WinDivert выгружен"),
+            Ok(Err(e)) => tracing::warn!(error = %e, "драйвер WinDivert не выгружен"),
+            Err(_) => tracing::warn!("выгрузка драйвера WinDivert прервана"),
+        }
     }
 
     pub fn shared(&self) -> Shared {

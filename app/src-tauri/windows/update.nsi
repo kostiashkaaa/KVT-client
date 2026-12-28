@@ -92,6 +92,43 @@ LangString KvtFailed ${LANG_RUSSIAN} "Обновить KVT не удалось (
 LangString KvtDone ${LANG_ENGLISH} "KVT updated to ${VERSION}."
 LangString KvtDone ${LANG_RUSSIAN} "KVT обновлён до ${VERSION}."
 
+; WinDivert помечает службу драйвера на удаление при первом запуске, но выгружает её
+; только после остановки службы. Пока драйвер работает, WinDivert64.sys в Program Files
+; занят, и обновление не может заменить или перенести папку zapret. Старые версии
+; `kvt-service stop` драйвер не останавливали, поэтому делаем это здесь и ждём, пока
+; файл откроется на запись. (Тот же макрос — в hooks.nsh полного установщика.)
+!macro KvtReleaseDriver
+  ${If} ${FileExists} "$INSTDIR\zapret\bin\WinDivert64.sys"
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\zapret\bin\WinDivert64.sys", i 0x40000000, i 7, p 0, i 3, i 0x80, p 0) p .r2'
+    ${If} $2 != -1
+      System::Call 'kernel32::CloseHandle(p r2)'
+    ${Else}
+      ${If} $LANGUAGE == 1049
+        DetailPrint "Остановка драйвера WinDivert…"
+      ${Else}
+        DetailPrint "Stopping the WinDivert driver…"
+      ${EndIf}
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" stop WinDivert'
+      Pop $0
+      StrCpy $1 0
+      ${Do}
+        System::Call 'kernel32::CreateFileW(w "$INSTDIR\zapret\bin\WinDivert64.sys", i 0x40000000, i 7, p 0, i 3, i 0x80, p 0) p .r2'
+        ${If} $2 != -1
+          System::Call 'kernel32::CloseHandle(p r2)'
+          ${ExitDo}
+        ${EndIf}
+        IntOp $1 $1 + 1
+        ${If} $1 >= 120
+          ${ExitDo}
+        ${EndIf}
+        Sleep 250
+      ${Loop}
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" delete WinDivert'
+      Pop $0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 
 Function .onInit
   ; Полный установщик (x64) пишет в 64-битную ветку реестра, а makensis собирает
@@ -168,6 +205,7 @@ Section "Update"
   DetailPrint "$(KvtStopping)"
   nsExec::ExecToLog '"$INSTDIR\kvt-service.exe" stop'
   Pop $1
+  !insertmacro KvtReleaseDriver
   ; Процесс службы отпускает файлы чуть позже, чем сообщает об остановке.
   Sleep 1000
 

@@ -19,12 +19,46 @@
   ${EndIf}
 !macroend
 
+; WinDivert помечает службу драйвера на удаление при первом запуске, но выгружает её
+; только после остановки службы. Пока драйвер работает, WinDivert64.sys в Program Files
+; занят, и установщик не может его заменить («Невозможно открыть файл для записи»).
+; Положиться на `kvt-service stop` нельзя: у старых версий служба драйвер не трогала.
+; Поэтому установщик сам останавливает WinDivert и ждёт, пока файл откроется на запись.
+!macro KvtReleaseDriver
+  ${If} ${FileExists} "$INSTDIR\zapret\bin\WinDivert64.sys"
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\zapret\bin\WinDivert64.sys", i 0x40000000, i 7, p 0, i 3, i 0x80, p 0) p .r2'
+    ${If} $2 != -1
+      System::Call 'kernel32::CloseHandle(p r2)'
+    ${Else}
+      !insertmacro KvtDetail "Остановка драйвера WinDivert…" "Stopping the WinDivert driver…"
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" stop WinDivert'
+      Pop $0
+      StrCpy $1 0
+      ${Do}
+        System::Call 'kernel32::CreateFileW(w "$INSTDIR\zapret\bin\WinDivert64.sys", i 0x40000000, i 7, p 0, i 3, i 0x80, p 0) p .r2'
+        ${If} $2 != -1
+          System::Call 'kernel32::CloseHandle(p r2)'
+          ${ExitDo}
+        ${EndIf}
+        IntOp $1 $1 + 1
+        ${If} $1 >= 120
+          ${ExitDo}
+        ${EndIf}
+        Sleep 250
+      ${Loop}
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" delete WinDivert'
+      Pop $0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   ${If} ${FileExists} "$INSTDIR\kvt-service.exe"
     !insertmacro KvtDetail "Остановка службы KVT…" "Stopping the KVT service…"
     nsExec::ExecToLog '"$INSTDIR\kvt-service.exe" stop'
     Pop $0
   ${EndIf}
+  !insertmacro KvtReleaseDriver
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -52,6 +86,7 @@
     nsExec::ExecToLog '"$INSTDIR\kvt-service.exe" uninstall'
     Pop $0
   ${EndIf}
+  !insertmacro KvtReleaseDriver
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

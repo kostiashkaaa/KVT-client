@@ -228,6 +228,16 @@ mod service {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
+        // Прежняя служба KVT не выгружала драйвер WinDivert, пока он не понадобится
+        // установщику снова; установщик зовёт `stop` перед заменой файлов.
+        match crate::supervisor::Paths::standard() {
+            Ok(paths) => {
+                if let Err(e) = crate::zapret::remove_driver_if_unused(&paths) {
+                    eprintln!("Драйвер WinDivert не выгружен: {e}");
+                }
+            }
+            Err(e) => eprintln!("Каталоги службы не найдены: {e}"),
+        }
         Ok(())
     }
 

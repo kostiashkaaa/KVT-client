@@ -7,9 +7,11 @@ use super::CREATE_NO_WINDOW;
 use kvt_core::ipc::{Conflict, DriverState};
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DRIVER_SERVICE: &str = "WinDivert";
+/// Сколько ждать, пока служба драйвера остановится и выгрузит драйвер.
+const DRIVER_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// Службы других обходов блокировок: с ними два winws2 портят друг другу пакеты.
 const CONFLICTING_SERVICES: &[&str] = &[
     "zapret",
@@ -33,12 +35,32 @@ pub(super) fn driver_state() -> DriverState {
     }
 }
 
-/// Ждёт, пока драйвер WinDivert выгрузится после остановки winws2, но не дольше `timeout`.
-///
-/// winws2 помечает службу драйвера на удаление сразу после запуска: когда закрыт
-/// последний handle, драйвер выгружается и служба исчезает. Пока она есть, драйвер
-/// ещё не выгружен (`Stopped` тоже не годится — служба может ждать удаления). Держит
-/// драйвер другая программа — ждём до таймаута и идём дальше.
+/// Ждёт, пока драйвер WinDivert можно будет открыть новому winws2, не дольше
+/// `timeout`: работающий драйвер (Running) уже годится, отсутствующий (Missing)
+/// поставится заново. Застрявшую в остановке службу (Stopped/StopPending) ждём,
+/// пока она не исчезнет: пока служба есть, новый winws2 драйвер не откроет.
+pub(super) async fn wait_driver_ready(timeout: Duration) {
+    let started = std::time::Instant::now();
+    loop {
+        let state = driver_state();
+        if matches!(state, DriverState::Missing | DriverState::Running) {
+            return;
+        }
+        if started.elapsed() >= timeout {
+            tracing::warn!(
+                ?state,
+                "zapret: служба WinDivert не исчезла за {} с, запускаем так",
+                timeout.as_secs()
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Ждёт, пока служба WinDivert исчезнет (драйвер выгружен и служба удалена), но не
+/// дольше `timeout`. Нужно после явной остановки драйвера или чужих обходов: пока
+/// служба есть, новый winws2 может получить «windivert: error opening filter».
 pub(super) async fn wait_driver_released(timeout: Duration) {
     let started = std::time::Instant::now();
     loop {
@@ -62,9 +84,14 @@ pub(super) async fn wait_driver_released(timeout: Duration) {
     }
 }
 
-/// Драйвер WinDivert ставит сам winws2 при первом запуске; удалённый — поставится заново.
+/// Останавливает драйвер WinDivert и убирает службу драйвера.
+///
+/// WinDivert.dll при первом запуске помечает службу `WinDivert` на удаление, но
+/// выгружает драйвер только после остановки службы (или перезагрузки). Пока драйвер
+/// работает, `WinDivert64.sys` занят и его нельзя заменить. Ошибка удаления уже
+/// помеченной службы не важна: после остановки она удалится сама.
 pub(super) fn remove_driver() -> Result<(), ZapretError> {
-    use windows_service::service::ServiceAccess;
+    use windows_service::service::{ServiceAccess, ServiceState};
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
         .map_err(ZapretError::io)?;
@@ -74,8 +101,35 @@ pub(super) fn remove_driver() -> Result<(), ZapretError> {
     ) else {
         return Ok(());
     };
-    let _ = service.stop();
-    service.delete().map_err(ZapretError::io)
+    let mut stopped = matches!(
+        service.query_status(),
+        Ok(status) if status.current_state == ServiceState::Stopped
+    );
+    if !stopped {
+        let _ = service.stop();
+        let deadline = Instant::now() + DRIVER_STOP_TIMEOUT;
+        loop {
+            match service.query_status() {
+                Ok(status) if status.current_state == ServiceState::Stopped => {
+                    stopped = true;
+                    break;
+                }
+                // Служба исчезла, пока её ждали, — драйвер уже выгружен.
+                Err(_) => {
+                    stopped = true;
+                    break;
+                }
+                Ok(_) if Instant::now() >= deadline => break,
+                Ok(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+    let _ = service.delete();
+    if stopped {
+        Ok(())
+    } else {
+        Err(ZapretError::DriverInUse)
+    }
 }
 
 /// При удалении KVT: драйвер убирается, если им сейчас не пользуется чужой winws(2).
