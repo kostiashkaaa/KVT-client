@@ -7,6 +7,7 @@
 use crate::i18n::tr;
 use serde::Serialize;
 use std::net::Ipv4Addr;
+use std::str::FromStr;
 
 /// Окно заморозки данных ТСПУ: поток замирает вскоре после начала. Для сайта
 /// любой замер или обрыв без конца ответа — «данные не идут»; объём не решает.
@@ -21,10 +22,10 @@ const SLOW_READ_MS: u64 = 3_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target(String);
 
-impl TryFrom<&str> for Target {
-    type Error = String;
+impl FromStr for Target {
+    type Err = String;
 
-    fn try_from(input: &str) -> Result<Self, String> {
+    fn from_str(input: &str) -> Result<Self, String> {
         let bad = || {
             tr(
                 "Не похоже на адрес сайта. Пример: example.com",
@@ -344,13 +345,15 @@ mod tests {
 
     #[test]
     fn target_strips_scheme_path_login_and_port() {
-        let t = Target::try_from(" https://User:pw@Example.com:443/a/b?x=1 ").unwrap();
+        let t = " https://User:pw@Example.com:443/a/b?x=1 "
+            .parse::<Target>()
+            .unwrap();
         assert_eq!(t.host(), "example.com");
         assert_eq!(
-            Target::try_from("example.com").unwrap().host(),
+            "example.com".parse::<Target>().unwrap().host(),
             "example.com"
         );
-        assert_eq!(Target::try_from("8.8.8.8").unwrap().host(), "8.8.8.8");
+        assert_eq!("8.8.8.8".parse::<Target>().unwrap().host(), "8.8.8.8");
     }
 
     #[test]
@@ -365,7 +368,7 @@ mod tests {
             "localhost",
             "a.localhost",
         ] {
-            assert!(!Target::try_from(bad).is_ok(), "принял «{bad}»");
+            assert!(!bad.parse::<Target>().is_ok(), "принял «{bad}»");
         }
         for local in [
             "127.0.0.1",
@@ -376,7 +379,7 @@ mod tests {
             "0.0.0.0",
             "255.255.255.255",
         ] {
-            assert!(!Target::try_from(local).is_ok(), "принял «{local}»");
+            assert!(!local.parse::<Target>().is_ok(), "принял «{local}»");
         }
     }
 

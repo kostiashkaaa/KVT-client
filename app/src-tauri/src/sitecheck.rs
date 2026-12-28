@@ -42,7 +42,7 @@ pub async fn site_check(
     input: String,
     state: State<'_, AppState>,
 ) -> Result<sitecheck::Report, String> {
-    let target = sitecheck::Target::try_from(input.as_str())?;
+    let target = input.parse::<sitecheck::Target>()?;
     let host = target.host().to_string();
 
     // Что работает и включён ли kill switch — как у плиток сервисов: смотрим
