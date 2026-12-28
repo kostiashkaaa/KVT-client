@@ -120,6 +120,8 @@ kill switch. Rust (Tauri 2) + Svelte 5. Сборка, запуск службы,
 - Прогон cargo с `2>&1 | Select-Object/-String` в PowerShell даёт ложный «код выхода 1»
   (stderr-прогресс оборачивается в NativeCommandError): вывод сохраняй в файл
   (`| Out-File`), а код смотри в `$LASTEXITCODE`.
+- CI ставит свежий stable (`rust-toolchain.toml`), локальный rustup отстаёт — новый
+  clippy-линт всплывёт только в CI: `rustup update stable` (при блокировке — зеркало USTC).
 
 ## Порядок работы
 
