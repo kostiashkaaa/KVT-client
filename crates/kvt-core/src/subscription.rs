@@ -22,6 +22,10 @@ pub struct SubscriptionMeta {
     pub total: Option<u64>,
     /// Unix-время окончания подписки.
     pub expire: Option<u64>,
+    /// В ответе явно пришёл `expire=0` (срок снят): `refresh_from` очищает прежний
+    /// срок, а без поля или с неразбираемым значением оставляет его.
+    #[serde(skip)]
+    pub clear_expire: bool,
     pub update_interval: Duration,
     /// Только https-ссылки; остальные отбрасываются.
     pub support_url: Option<String>,
@@ -38,6 +42,7 @@ impl Default for SubscriptionMeta {
             download: None,
             total: None,
             expire: None,
+            clear_expire: false,
             update_interval: DEFAULT_UPDATE_INTERVAL,
             support_url: None,
             web_page_url: None,
@@ -55,17 +60,17 @@ impl SubscriptionMeta {
     }
 
     /// Ответ «не изменилась» (304): тела нет, но заголовки бывают. Что пришло —
-    /// обновляет прежнее, чего нет — остаётся. Трафик и срок меняются вместе: они из
-    /// одного заголовка. Интервал не трогаем — без заголовка в `fresh` он по умолчанию.
+    /// обновляет прежнее, отсутствующие поля сохраняем. Срок действия меняется
+    /// только явно: новое значение или `expire=0`; без `expire` прежний срок
+    /// остаётся. Интервал без заголовка в fresh задан по умолчанию, поэтому его
+    /// не меняем.
     pub fn refresh_from(&mut self, fresh: SubscriptionMeta) {
-        if fresh.upload.is_some()
-            || fresh.download.is_some()
-            || fresh.total.is_some()
-            || fresh.expire.is_some()
-        {
+        if fresh.upload.is_some() || fresh.download.is_some() || fresh.total.is_some() {
             self.upload = fresh.upload;
             self.download = fresh.download;
             self.total = fresh.total;
+        }
+        if fresh.expire.is_some() || fresh.clear_expire {
             self.expire = fresh.expire;
         }
         for (old, new) in [
@@ -261,7 +266,10 @@ fn parse_userinfo(value: &str, meta: &mut SubscriptionMeta) {
             "upload" => meta.upload = v,
             "download" => meta.download = v,
             "total" => meta.total = v.filter(|t| *t > 0),
-            "expire" => meta.expire = v.filter(|t| *t > 0),
+            "expire" => {
+                meta.expire = v.filter(|t| *t > 0);
+                meta.clear_expire = v == Some(0);
+            }
             _ => {}
         }
     }
@@ -692,7 +700,17 @@ X-Evil: 1"
             "upload=5; download=5; total=100",
         )]));
         assert_eq!(meta.used_bytes(), Some(10));
+        assert_eq!(meta.expire, Some(1_767_225_600));
+        meta.refresh_from(parse_headers([("subscription-userinfo", "expire=bad")]));
+        assert_eq!(meta.expire, Some(1_767_225_600));
+        meta.refresh_from(parse_headers([("subscription-userinfo", "expire=0")]));
         assert_eq!(meta.expire, None);
+        meta.refresh_from(parse_headers([(
+            "subscription-userinfo",
+            "expire=1900000000",
+        )]));
+        assert_eq!(meta.expire, Some(1_900_000_000));
+        assert_eq!(meta.used_bytes(), Some(10));
         assert_eq!(meta.title.as_deref(), Some("Провайдер"));
         assert_eq!(meta.update_interval, Duration::from_secs(24 * 3600));
     }
