@@ -4,6 +4,7 @@
 // Ошибки показывает окно (`initConnection`): сообщение с кнопкой «Почему не работает?»
 // открывает вкладку «Проверка», навигация — не дело стора.
 
+import { statusPoll } from "./statusPoll";
 import { t } from "./i18n";
 import {
   connect as doConnect,
@@ -74,6 +75,7 @@ type Handlers = {
   showError(text: string, why: boolean): void;
 };
 
+const poll = statusPoll();
 let handlers: Handlers = { failed: () => {}, showError: () => {} };
 
 /** Ошибки и «Почему не работает?» показывает окно — передаёт свои обработчики. */
@@ -83,6 +85,7 @@ export function initConnection(h: Handlers) {
 
 /** «Подключить»: запоминает, с чем подключились, и обновляет статус. */
 export async function connect() {
+  poll.invalidate();
   conn.busy = true;
   conn.connecting = true;
   conn.cancelling = false;
@@ -108,6 +111,7 @@ export async function connect() {
 /** «Отключить» во время подключения: служба бросает запуск и всё останавливает. */
 export async function cancelConnect() {
   if (!conn.connecting || conn.cancelling) return;
+  poll.invalidate();
   conn.cancelling = true;
   try {
     conn.status = await doDisconnect();
@@ -118,6 +122,7 @@ export async function cancelConnect() {
 }
 
 export async function disconnect() {
+  poll.invalidate();
   conn.busy = true;
   try {
     conn.status = await doDisconnect();
@@ -133,6 +138,7 @@ export async function disconnect() {
 /** Запускает службу KVT (право на запуск выдаёт установщик) и ждёт её ответа. */
 export async function startService() {
   if (conn.starting) return;
+  poll.invalidate();
   conn.starting = true;
   dismissKey("error");
   try {
@@ -177,35 +183,35 @@ let autoStarted = false;
  *  Вызывается из окна — эффекту нужен его контекст. */
 export function watchStatus() {
   $effect(() => {
-    const refreshStatus = async () => {
-      if (conn.busy) return;
-      const next = await serviceStatus().catch(() => null);
-      // Пока шёл опрос, пользователь нажал «Подключить»: старый ответ не должен
-      // перезаписать статус и сбросить connectedWith.
-      if (conn.busy) return;
-      if (next?.state === "failed" && conn.status?.state === "connected") {
-        handlers.showError(t(`Соединение прервано: ${next.reason}`, `Connection lost: ${next.reason}`), true);
-      }
-      const nextActive = isActive(next);
-      if (!nextActive) conn.connectedWith = null;
-      // Подключились из трея или профиля сети — считаем, что с текущим выбором.
-      else if (!conn.connectedWith && choice.restored)
-        conn.connectedWith = { server: choice.selected, mode: choice.mode, zapret: zapretKey(), routing: routingKey(), settings: settingsKey() };
-      const nextMismatch = next === null && (await serviceMismatch().catch(() => false));
-      // Служба в отложенном автозапуске: после входа в Windows она поднимается
-      // минуты через две, а окно из автозагрузки открывается раньше. Не ждём —
-      // запускаем сами (пользователю это разрешено), иначе остаётся кнопка.
-      if (inApp && next === null && !nextMismatch && !autoStarted) {
-        autoStarted = true;
-        void startService();
-      }
-      conn.status = next;
-      conn.polled = true;
-      conn.mismatch = nextMismatch;
-      conn.session = nextActive ? await serviceSession().catch(() => null) : null;
+    const refreshStatus = () => {
+      if (conn.busy || conn.starting) return;
+      void poll.run(async () => {
+        const next = await serviceStatus().catch(() => null);
+        const mismatch = next === null && (await serviceMismatch().catch(() => false));
+        const session = isActive(next) ? await serviceSession().catch(() => null) : null;
+        return { next, mismatch, session };
+      }, ({ next, mismatch, session }) => {
+        if (next?.state === "failed" && conn.status?.state === "connected") {
+          handlers.showError(t(`Соединение прервано: ${next.reason}`, `Connection lost: ${next.reason}`), true);
+        }
+        if (!isActive(next)) conn.connectedWith = null;
+        else if (!conn.connectedWith && choice.restored)
+          conn.connectedWith = { server: choice.selected, mode: choice.mode, zapret: zapretKey(), routing: routingKey(), settings: settingsKey() };
+        conn.status = next;
+        conn.polled = true;
+        conn.mismatch = mismatch;
+        conn.session = session;
+        if (inApp && next === null && !mismatch && !autoStarted) {
+          autoStarted = true;
+          void startService();
+        }
+      });
     };
     void refreshStatus();
     const timer = setInterval(refreshStatus, 3000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      poll.invalidate();
+    };
   });
 }
