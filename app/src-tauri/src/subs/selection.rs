@@ -64,7 +64,7 @@ pub(super) async fn guard_selected(app: &AppHandle, before: Option<catalog::Entr
     }
     tracing::info!("выбранный сервер исчез из подписок — VPN отключён");
     state.user_disconnected();
-    let _ = disconnect_service().await;
+    let _ = disconnect_service(app).await;
     crate::tray::refresh(app).await;
     let _ = app.emit(
         watchdog::EVENT,

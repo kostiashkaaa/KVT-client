@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Outcome, QuickResult, ServerSummary } from "./api";
-import { isWorkingServer, sortServers } from "./serverCells";
+import { isExpired, isWorkingServer, sortServers } from "./serverCells";
 
 const srv = (key: string): ServerSummary => ({
   key,
@@ -11,6 +11,13 @@ const srv = (key: string): ServerSummary => ({
   security: "reality",
   core: "xray",
   sameAs: null,
+});
+
+it("пропускает проверки с момента истечения подписки, сохраняя бессрочные ключи", () => {
+  expect(isExpired(null, 1000)).toBe(false);
+  expect(isExpired(1, 999)).toBe(false);
+  expect(isExpired(1, 1000)).toBe(true);
+  expect(isExpired(1, 1001)).toBe(true);
 });
 
 describe("sortServers", () => {

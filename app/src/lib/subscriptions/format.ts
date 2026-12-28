@@ -3,6 +3,7 @@
 // язык окна ставится до монтирования, а модуль загружается раньше.
 
 import { count, locale, t } from "../i18n";
+import { isExpired } from "../serverCells";
 import type { SubscriptionItem } from "../api";
 
 /** Настроено что-то кроме значений по умолчанию — видно на кнопке. */
@@ -72,8 +73,7 @@ export function expiry(unix: number): { text: string; tone: Tone } {
     month: "long",
     ...(when.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
   });
-  if (days < 0) return { text: t(`Закончилась ${date} — продлите у провайдера`, `Expired ${date} — renew with your provider`), tone: "danger" };
-  if (days === 0) return { text: t("Заканчивается сегодня", "Expires today"), tone: "danger" };
+  if (isExpired(unix)) return { text: t(`Закончилась ${date} — продлите у провайдера`, `Expired ${date} — renew with your provider`), tone: "danger" };
   // Больше года — «осталось 3679 дней» ничего не говорит: хватит даты.
   if (days > 365) return { text: t(`До ${date}`, `Until ${date}`), tone: "ok" };
   const left = t(

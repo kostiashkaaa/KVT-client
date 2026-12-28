@@ -24,7 +24,7 @@ pub(crate) async fn connect_auto(
     let result = connect_current(app, verify).await;
     if state.disconnected_after(epoch) {
         tracing::info!("пользователь отключился во время автоматического подключения — отключаем");
-        let _ = disconnect_service().await;
+        let _ = disconnect_service(app).await;
         tunnel::set(app, None);
         return Err(ConnectionError::Cancelled);
     }
@@ -36,12 +36,13 @@ pub(super) fn servers_of(
     state: &AppState,
     group: Option<&str>,
 ) -> Result<(Vec<String>, Vec<Server>), ConnectionError> {
+    let now = kvt_core::netlog::now_ms() / 1000;
     Ok(state
         .servers
         .lock()
         .map_err(|_| ConnectionError::State)?
         .iter()
-        .filter(|e| group.is_none_or(|g| e.sub == g))
+        .filter(|e| e.can_probe(now) && group.is_none_or(|g| e.sub == g))
         .map(|e| (e.key.clone(), e.server.clone()))
         .unzip())
 }
@@ -160,23 +161,12 @@ pub(super) async fn connect_current(
     verify: bool,
 ) -> Result<ServiceStatus, ConnectionError> {
     let state = app.state::<AppState>();
+    let connection = state.next_connection();
+    let key = state.selected().map(|entry| entry.key);
     tunnel::set(app, None);
     let status = send_plan(&state).await?;
     if verify && matches!(status, ServiceStatus::Connected { .. }) {
-        tunnel::spawn_verify(app.clone());
-    }
-    // Итог сервисов после подключения уже сброшен. Проверку запускает `spawn_verify`
-    // (подключение с проверкой туннеля); здесь — остальные: режим «Zapret» без туннеля и
-    // автопереключение, которое проверяет туннель само. У winws есть несколько секунд,
-    // чтобы встать.
-    let tunnel_checked = verify && matches!(status, ServiceStatus::Connected { .. });
-    if !tunnel_checked
-        && matches!(
-            status,
-            ServiceStatus::Zapret { .. } | ServiceStatus::Connected { .. }
-        )
-    {
-        services::spawn_after_connect(app.clone(), std::time::Duration::from_secs(3));
+        tunnel::spawn_verify(app.clone(), connection, key);
     }
     Ok(status)
 }
@@ -313,7 +303,8 @@ pub(super) async fn leak_test(
     Ok(diagnostics::run(connected, &remote).await)
 }
 
-pub(super) async fn disconnect_service() -> Result<ServiceStatus, ConnectionError> {
+pub(super) async fn disconnect_service(app: &AppHandle) -> Result<ServiceStatus, ConnectionError> {
+    app.state::<AppState>().next_connection();
     match service_client::call(Request::Disconnect).await? {
         Response::Ok => Ok(ServiceStatus::Disconnected),
         Response::Error { message } => Err(ConnectionError::remote(message)),
@@ -324,7 +315,7 @@ pub(super) async fn disconnect_service() -> Result<ServiceStatus, ConnectionErro
 #[tauri::command]
 pub(super) async fn disconnect(app: AppHandle) -> Result<ServiceStatus, String> {
     app.state::<AppState>().user_disconnected();
-    let result = disconnect_service().await;
+    let result = disconnect_service(&app).await;
     tray::refresh(&app).await;
     Ok(result?)
 }

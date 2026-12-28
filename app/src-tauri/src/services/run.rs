@@ -11,14 +11,12 @@ use kvt_core::netlog::{self, Origin, Purpose, Route};
 use kvt_core::routing::RoutingPlan;
 use kvt_core::services::{self, worst, Health, Mode, Running, ServiceDef};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Что запустило проверку.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Trigger {
-    /// VPN или zapret только что встали.
-    Connected,
     /// Открылась вкладка «Проверка».
     Opened,
     /// Кнопка «Проверить».
@@ -36,6 +34,8 @@ enum Kind {
 /// Что работает на самом деле — не выбранный режим: пока не подключено или идёт
 /// переподключение, трафик идёт мимо настроенного.
 struct Active {
+    /// Номер подключения, к которому относится проверка.
+    connection: u64,
     kind: Kind,
     /// План, с которым подключились (VPN и «Гибрид»).
     plan: Option<RoutingPlan>,
@@ -70,12 +70,19 @@ impl Active {
     fn key(&self) -> String {
         let shown: Vec<&str> = self.defs().iter().map(|d| d.id.as_str()).collect();
         format!(
-            "{}:{:?}:{}:{}",
+            "{}:{}:{:?}:{}:{}",
+            self.connection,
             self.word(),
             self.mode,
             self.telegram,
             shown.join(",")
         )
+    }
+
+    /// Итог проверки годится, только если с её начала ничего не сменилось: то же
+    /// подключение, режим, набор сервисов и прокси Telegram.
+    fn same_session(&self, other: &Self) -> bool {
+        self.key() == other.key()
     }
 
     fn defs(&self) -> Vec<&'static ServiceDef> {
@@ -119,6 +126,7 @@ async fn detect(state: &AppState) -> Active {
             )
         })
         .unwrap_or((Mode::Vpn, false, None));
+    let connection = state.connection_id();
     let (kind, plan) = match query_status().await.ok().flatten() {
         Some(ServiceStatus::Connected { .. }) => match connected_plan(state) {
             Some((plan, hybrid)) => (if hybrid { Kind::Hybrid } else { Kind::Vpn }, Some(plan)),
@@ -128,6 +136,7 @@ async fn detect(state: &AppState) -> Active {
         _ => (Kind::Off, None),
     };
     Active {
+        connection,
         kind,
         plan,
         telegram,
@@ -232,7 +241,6 @@ pub(crate) async fn check(app: &AppHandle, trigger: Trigger) -> Snapshot {
     let skip = match trigger {
         Trigger::Button => false,
         // Без VPN и zapret KVT сам к этим сайтам не ходит (см. шапку модуля).
-        Trigger::Connected => active.kind == Kind::Off,
         Trigger::Opened => active.kind == Kind::Off || state.services.fresh(&active.key()),
     };
     if skip {
@@ -243,26 +251,20 @@ pub(crate) async fn check(app: &AppHandle, trigger: Trigger) -> Snapshot {
     };
     let _ = app.emit(EVENT, snapshot(&state, &active));
     let entries = probe_all(&state, &active).await;
-    state.services.store(Stored {
-        key: active.key(),
-        at: now(),
-        entries,
-    });
+    // Условия снимаем заново: пока шла проверка, выбор набора, режим или сервер
+    // могли смениться. Итог прежнего подключения не сохраняем и не показываем в новом.
+    let current = detect(&state).await;
+    if active.same_session(&current) {
+        state.services.store(Stored {
+            key: active.key(),
+            at: now(),
+            entries,
+        });
+    }
     drop(guard);
-    // Условия снимаем заново: пока шла проверка, выбор набора или режим могли смениться,
-    // и событие со старыми отметками откатило бы их в окне.
-    let done = snapshot(&state, &detect(&state).await);
+    let done = snapshot(&state, &current);
     let _ = app.emit(EVENT, &done);
     done
-}
-
-/// Проверка после подключения: VPN или zapret уже встали. `settle` — пауза, чтобы
-/// winws успел запуститься.
-pub(crate) fn spawn_after_connect(app: AppHandle, settle: Duration) {
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(settle).await;
-        let _ = check(&app, Trigger::Connected).await;
-    });
 }
 
 /// NetGovernor разрешил открыть соединение к хосту (оно уже учтено). Иначе — запись
@@ -344,6 +346,7 @@ mod tests {
 
     fn active(mode: Mode, picked: Option<&[&str]>) -> Active {
         Active {
+            connection: 1,
             kind: Kind::Off,
             plan: None,
             telegram: false,
@@ -391,5 +394,20 @@ mod tests {
             active(Mode::Zapret, None).key(),
             active(Mode::Zapret, Some(&["instagram"])).key()
         );
+    }
+
+    #[test]
+    fn the_key_and_session_follow_the_connection() {
+        let first = active(Mode::Vpn, None);
+        let mut second = active(Mode::Vpn, None);
+        second.connection += 1;
+        assert_ne!(first.key(), second.key());
+        assert!(!first.same_session(&second));
+        assert!(first.same_session(&active(Mode::Vpn, None)));
+
+        // Тот же номер подключения, но другой режим или набор — уже не тот сеанс.
+        let mut other_mode = active(Mode::Hybrid, None);
+        other_mode.connection = first.connection;
+        assert!(!first.same_session(&other_mode));
     }
 }

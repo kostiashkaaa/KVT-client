@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Entry {
     /// Подписка, из которой сервер.
     pub sub: String,
+    pub expire: Option<u64>,
     pub key: String,
     pub server: Server,
     /// Тот же выход, что у сервера с этим ключом (выше в списке): совпадает всё,
@@ -26,6 +27,10 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    pub fn can_probe(&self, now: u64) -> bool {
+        self.expire.is_none_or(|end| end > now)
+    }
+
     /// Ключ «настоящего» сервера: у повтора — ключ первого такого же.
     pub fn exit_key(&self) -> &str {
         self.same_as.as_deref().unwrap_or(&self.key)
@@ -259,6 +264,7 @@ pub(crate) fn build(store: &Store) -> (Vec<Group>, Vec<Entry>) {
         entries.extend(content.servers.into_iter().zip(keys).zip(same_as).map(
             |((server, key), same_as)| Entry {
                 sub: sub.id.clone(),
+                expire: sub.meta.expire,
                 key,
                 server,
                 same_as,
@@ -323,6 +329,26 @@ mod tests {
         assert_ne!(ab[0], ab[1]);
         assert_eq!(ab[0], ba[1]);
         assert_eq!(ab[1], ba[0]);
+    }
+
+    #[test]
+    fn expired_groups_stay_visible_but_are_not_probed() {
+        let mut store = Store::load(std::env::temp_dir().join("kvt-catalog-expiry-none.json"));
+        store.subscriptions.clear();
+        let id = store.add(None, A.into(), Default::default(), 0);
+        let state = crate::AppState::default();
+        for (expire, expected) in [(Some(1), 0), (Some(u64::MAX), 1), (None, 1)] {
+            store.subscriptions[0].meta.expire = expire;
+            let (groups, entries) = build(&store);
+            assert_eq!(groups[0].servers.len(), 1);
+            *state.groups.lock().unwrap() = groups;
+            *state.servers.lock().unwrap() = entries;
+            for group in [None, Some(id.as_str())] {
+                let (keys, servers) = crate::servers_of(&state, group).unwrap();
+                assert_eq!(keys.len(), expected);
+                assert_eq!(servers.len(), expected);
+            }
+        }
     }
 
     #[test]

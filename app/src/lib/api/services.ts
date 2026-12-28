@@ -64,7 +64,7 @@ export async function servicesPick(ids: string[] | null): Promise<ServicesSnapsh
   return invoke<ServicesSnapshot>("services_pick", { ids });
 }
 
-/** Итог изменился или проверка началась (после подключения, по кнопке). */
+/** Итог изменился или проверка началась. */
 export function onServices(
   handler: (snapshot: ServicesSnapshot) => void,
 ): () => void {

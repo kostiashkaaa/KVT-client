@@ -83,7 +83,7 @@ export function caption(snap: ServicesSnapshot, nowMs: number = Date.now()): str
   if (snap.checking) return t("Проверяю…", "Checking…");
   if (snap.at === null) {
     return snap.running === "off"
-      ? t("Подключитесь — здесь появится, что открывается", "Connect — and you'll see what opens here")
+      ? t("Подключитесь и нажмите «Проверить»", "Connect and click “Check”")
       : t("Ещё не проверяли", "Not checked yet");
   }
   const when = t(`Проверено ${ago(snap.at, nowMs)}`, `Checked ${ago(snap.at, nowMs)}`);

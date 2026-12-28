@@ -102,17 +102,57 @@ pub(crate) fn rank(
         .collect()
 }
 
+/// Что делать с группой кандидатов: итог без TCP-пинга (только проверенные полной
+/// проверкой) и какие серверы пинговать. Пингуем только тех, о ком нет полного итога
+/// (`None` или отложенная проверка): для остальных `rank` на пинг не смотрит. Если
+/// проверенных уже хватает до `CANDIDATES` с учётом набранных `have`, не пингуем
+/// никого.
+fn ping_plan(
+    keys: &[String],
+    outcomes: &HashMap<String, Outcome>,
+    have: usize,
+) -> (Vec<String>, Vec<usize>) {
+    let ranked = rank(outcomes, &HashMap::new(), keys);
+    if have + ranked.len() >= CANDIDATES {
+        return (ranked, Vec::new());
+    }
+    let targets = keys
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| matches!(outcomes.get(*key), None | Some(Outcome::Deferred { .. })))
+        .map(|(i, _)| i)
+        .collect();
+    (ranked, targets)
+}
+
+/// Раскладывает ответы TCP-пинга по ключам отфильтрованных целей, сохраняя их
+/// соответствие `targets` и `keys`.
+fn ping_results(
+    keys: &[String],
+    targets: &[usize],
+    results: Vec<QuickResult>,
+) -> HashMap<String, QuickResult> {
+    targets
+        .iter()
+        .zip(results)
+        .map(|(&i, result)| (keys[i].clone(), result))
+        .collect()
+}
+
 /// Кандидаты на замену текущему серверу: сначала из той же подписки, потом из
-/// остальных. TCP-пинг (без TLS) — только если полной проверки не хватило.
+/// остальных. TCP-пинг (без TLS) — только если полной проверки не хватило и только
+/// для серверов без полного итога.
 pub(crate) async fn alternatives(state: &AppState, current: Option<&Entry>) -> Vec<String> {
     let entries = state.servers.lock().map(|s| s.clone()).unwrap_or_default();
     let outcomes = state.outcomes.lock().map(|o| o.clone()).unwrap_or_default();
     // Повтор текущего сервера под другим названием — не замена; из нескольких
     // одинаковых кандидатов проверяется один.
+    let now = kvt_core::netlog::now_ms() / 1000;
     let mut exits: HashSet<&str> = current.map(Entry::exit_key).into_iter().collect();
     let mut others = |same: bool| -> Vec<&Entry> {
         entries
             .iter()
+            .filter(|e| e.can_probe(now))
             .filter(|e| current.is_none_or(|c| (c.sub == e.sub) == same))
             .filter(|e| exits.insert(e.exit_key()))
             .collect()
@@ -125,10 +165,14 @@ pub(crate) async fn alternatives(state: &AppState, current: Option<&Entry>) -> V
 
     let mut out = Vec::new();
     for tier in tiers {
+        if tier.is_empty() {
+            continue;
+        }
         let keys: Vec<String> = tier.iter().map(|e| e.key.clone()).collect();
-        let mut ranked = rank(&outcomes, &HashMap::new(), &keys);
-        if out.len() + ranked.len() < CANDIDATES {
-            let servers: Vec<Server> = tier.iter().map(|e| e.server.clone()).collect();
+        let (initial, targets) = ping_plan(&keys, &outcomes, out.len());
+        let mut ranked = initial;
+        if !targets.is_empty() {
+            let servers: Vec<Server> = targets.iter().map(|&i| tier[i].server.clone()).collect();
             // VPN подключён (иначе замена не нужна): пинг из приложения ушёл бы в TUN
             // и «ответил» бы за любой сервер. Пингует служба мимо туннеля; если она не
             // смогла — замена только среди проверенных полной проверкой.
@@ -144,7 +188,7 @@ pub(crate) async fn alternatives(state: &AppState, current: Option<&Entry>) -> V
                     Vec::new()
                 }
             };
-            let quick: HashMap<String, QuickResult> = keys.iter().cloned().zip(results).collect();
+            let quick = ping_results(&keys, &targets, results);
             ranked = rank(&outcomes, &quick, &keys);
         }
         out.extend(ranked);
@@ -163,19 +207,50 @@ pub(crate) fn server_name(state: &AppState, key: &str) -> String {
         .unwrap_or_else(|| kvt_core::i18n::tr("сервер", "server").into())
 }
 
-/// Идут ли данные через туннель: `Some(мс)` — проверка прошла, `None` — сбой
-/// подтверждён несколькими попытками подряд.
-async fn tunnel_alive(client: &reqwest::Client) -> Option<u64> {
-    if let Ok(trace) = health::check(client).await {
-        return Some(trace.ms);
+/// Итог проверки туннеля в подключении `connection`.
+enum TunnelCheck {
+    /// Данные идут, задержка в миллисекундах.
+    Works(u64),
+    /// Сбой подтверждён несколькими попытками подряд.
+    Failed,
+    /// Подключение сменилось: ответ прежней проверки и её повторы уже не нужны.
+    Stale,
+}
+
+/// Идут ли данные через туннель в подключении `connection`.
+async fn tunnel_alive(state: &AppState, connection: u64) -> TunnelCheck {
+    let current = || state.connection_id() == connection;
+    if !current() {
+        return TunnelCheck::Stale;
+    }
+    if let Ok(trace) = health::check(&state.health).await {
+        return if current() {
+            TunnelCheck::Works(trace.ms)
+        } else {
+            TunnelCheck::Stale
+        };
     }
     for _ in 0..CONFIRMATIONS {
+        if !current() {
+            return TunnelCheck::Stale;
+        }
         tokio::time::sleep(RETRY_AFTER).await;
-        if let Ok(trace) = health::check(client).await {
-            return Some(trace.ms);
+        if !current() {
+            return TunnelCheck::Stale;
+        }
+        if let Ok(trace) = health::check(&state.health).await {
+            return if current() {
+                TunnelCheck::Works(trace.ms)
+            } else {
+                TunnelCheck::Stale
+            };
         }
     }
-    None
+    if current() {
+        TunnelCheck::Failed
+    } else {
+        TunnelCheck::Stale
+    }
 }
 
 /// Подключается к серверу `key` и проверяет, что данные пошли. `epoch` — когда
@@ -189,15 +264,33 @@ pub(crate) async fn switch_to(
     crate::update_choice(app, |c| c.server = Some(key.to_owned()))?;
     let _ = app.emit(CHOICE_EVENT, ());
     connect_auto(app, epoch, false).await?;
+    let connection = state.connection_id();
+    let current = || state.same_connection(connection, Some(key));
+    if !current() {
+        return Err(crate::ConnectionError::Cancelled);
+    }
     crate::tray::refresh(app).await;
+    if !current() {
+        return Err(crate::ConnectionError::Cancelled);
+    }
     tokio::time::sleep(crate::tunnel::SETTLE).await;
-    let Some(ms) = tunnel_alive(&state.health).await else {
-        crate::tunnel::set(app, Some(false));
-        return Err(crate::ConnectionError::NoData);
-    };
-    crate::tunnel::set(app, Some(true));
-    crate::outcomes::worked(&state, key, ms);
-    Ok(())
+    if !current() {
+        return Err(crate::ConnectionError::Cancelled);
+    }
+    match tunnel_alive(&state, connection).await {
+        TunnelCheck::Works(ms) if current() => {
+            crate::tunnel::set(app, Some(true));
+            crate::outcomes::worked(&state, key, ms);
+            Ok(())
+        }
+        TunnelCheck::Failed if current() => {
+            crate::tunnel::set(app, Some(false));
+            Err(crate::ConnectionError::NoData)
+        }
+        TunnelCheck::Works(_) | TunnelCheck::Failed | TunnelCheck::Stale => {
+            Err(crate::ConnectionError::Cancelled)
+        }
+    }
 }
 
 /// `epoch` — счётчик действий пользователя на момент, когда сбой начали проверять.
@@ -313,11 +406,11 @@ pub fn spawn(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut gave_up = false;
         let mut portal_reported = false;
-        // `epoch` последнего сбоя, который уже обрабатывали. Сбой проверки после
-        // подключения принимается без повторной проверки один раз на подключение:
-        // иначе возврат на прежний сервер (тоже с проверкой) запускал бы перебор
-        // заново без паузы.
-        let mut handled_epoch: Option<u64> = None;
+        // `connection_id` последнего сбоя, который уже обрабатывали. Сбой проверки
+        // после подключения принимается без повторной проверки один раз на
+        // подключение: иначе возврат на прежний сервер (тоже с проверкой) запускал бы
+        // перебор заново без паузы.
+        let mut handled_connection: Option<u64> = None;
         loop {
             let state = app.state::<AppState>();
             // Выход из сна будит проверку раньше срока.
@@ -326,6 +419,8 @@ pub fn spawn(app: AppHandle) {
                 () = state.watchdog_wake.notified() => {}
             }
             let enabled = state.choice.lock().map(|c| c.auto_switch).unwrap_or(false);
+            let connection = state.connection_id();
+            let key = state.selected().map(|entry| entry.key);
             let connected = matches!(
                 query_status().await,
                 Ok(Some(ServiceStatus::Connected { .. }))
@@ -335,41 +430,60 @@ pub fn spawn(app: AppHandle) {
                 portal_reported = false;
                 continue;
             }
+            // Пока спрашивали статус, подключение могло смениться.
+            if !state.same_connection(connection, key.as_deref()) {
+                continue;
+            }
             let epoch = state.epoch();
-            let failed_verify = state
-                .verify_failed
-                .lock()
-                .ok()
-                .and_then(|mut f| f.take())
-                .filter(|e| *e == epoch);
+            let failed_verify = state.verify_failed.lock().ok().and_then(|mut failed| {
+                if *failed == Some(connection) {
+                    failed.take()
+                } else {
+                    None
+                }
+            });
             // Не прошла проверка после возврата на прежний сервер — этот сбой уже
             // обработан, ждём обычной проверки через минуту.
-            if failed_verify.is_some() && handled_epoch == failed_verify {
+            if failed_verify.is_some() && handled_connection == failed_verify {
                 continue;
             }
             if failed_verify.is_none() {
-                if let Some(ms) = tunnel_alive(&state.health).await {
-                    crate::tunnel::set(&app, Some(true));
-                    if let Some(entry) = state.selected() {
-                        crate::outcomes::worked(&state, &entry.key, ms);
+                match tunnel_alive(&state, connection).await {
+                    TunnelCheck::Works(ms) => {
+                        if state.same_connection(connection, key.as_deref()) {
+                            crate::tunnel::set(&app, Some(true));
+                            if let Some(key) = key.as_deref() {
+                                crate::outcomes::worked(&state, key, ms);
+                            }
+                            portal_reported = false;
+                        }
+                        continue;
                     }
-                    portal_reported = false;
-                    continue;
+                    TunnelCheck::Stale => continue,
+                    TunnelCheck::Failed => {}
                 }
             }
             // Пока подтверждали сбой (около 20 с), пользователь мог нажать «Отключить»
-            // или выбрать другой сервер — тогда это уже не наш сбой.
-            if state.epoch() != epoch {
+            // или выбрать другой сервер, а подключение — смениться: это уже не наш сбой.
+            let stale =
+                || state.epoch() != epoch || !state.same_connection(connection, key.as_deref());
+            if stale() {
                 continue;
             }
             crate::tunnel::set(&app, Some(false));
             // Сеть просит войти: другой сервер не поможет.
             if captive().await == Captive::Portal {
+                if stale() {
+                    continue;
+                }
                 if !portal_reported {
                     portal_reported = true;
                     tracing::info!("сеть просит войти — сервер не меняем");
                     let _ = app.emit(EVENT, Event::CaptivePortal);
                 }
+                continue;
+            }
+            if stale() {
                 continue;
             }
             if !enabled {
@@ -387,8 +501,13 @@ pub fn spawn(app: AppHandle) {
                 }
                 continue;
             }
-            handled_epoch = Some(epoch);
             handle_incident(&app, epoch).await;
+            // Если возврат на прежний сервер запустил проверку, её сбой относится к
+            // уже обработанному происшествию — не запускаем перебор заново. Если
+            // пользователь успел вмешаться, его подключение не помечаем.
+            if state.epoch() == epoch {
+                handled_connection = Some(state.connection_id());
+            }
         }
     });
 }
@@ -447,5 +566,95 @@ mod tests {
         .collect();
         assert_eq!(rank(&HashMap::new(), &quick, &keys(4)), ["k3", "k1"]);
         assert!(rank(&HashMap::new(), &HashMap::new(), &keys(4)).is_empty());
+    }
+
+    #[test]
+    fn ping_only_unknown_or_deferred_candidates() {
+        // Два проверенных рабочих, один отклонённый и один неизвестный: пингуем
+        // только неизвестного, порядок ключей сохраняется.
+        let candidates = keys(4);
+        let outcomes: HashMap<String, Outcome> = [
+            ("k0", checked(Verdict::Works, 300)),
+            ("k1", checked(Verdict::Works, 100)),
+            ("k2", checked(Verdict::DataFrozen, 50)),
+        ]
+        .into_iter()
+        .map(|(k, o)| (k.to_owned(), o))
+        .collect();
+        let (ranked, targets) = ping_plan(&candidates, &outcomes, 0);
+        assert_eq!(ranked, ["k1", "k0"]);
+        assert_eq!(targets, [3]);
+        // После пинга проверенные идут первыми, неизвестный — следом.
+        let quick: HashMap<String, QuickResult> =
+            [("k3", QuickResult::Reachable { latency_ms: 10 })]
+                .into_iter()
+                .map(|(k, q)| (k.to_owned(), q))
+                .collect();
+        assert_eq!(rank(&outcomes, &quick, &candidates), ["k1", "k0", "k3"]);
+
+        // Отложенная проверка тоже пингуется; несколько целей — в порядке ключей.
+        let outcomes: HashMap<String, Outcome> = [
+            ("k0", checked(Verdict::Works, 300)),
+            ("k1", checked(Verdict::Slow, 100)),
+            (
+                "k2",
+                Outcome::Deferred {
+                    retry_after_secs: 30,
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(k, o)| (k.to_owned(), o))
+        .collect();
+        let candidates = keys(5);
+        let (ranked, targets) = ping_plan(&candidates, &outcomes, 0);
+        assert_eq!(ranked, ["k0", "k1"]);
+        assert_eq!(targets, [2, 3, 4]);
+        // Ответы пинга привязаны к отфильтрованным ключам, а не к позициям подряд.
+        let results = vec![
+            QuickResult::Reachable { latency_ms: 50 },
+            QuickResult::Reachable { latency_ms: 20 },
+            QuickResult::Unreachable,
+        ];
+        let quick = ping_results(&candidates, &targets, results);
+        assert_eq!(
+            quick.get("k2"),
+            Some(&QuickResult::Reachable { latency_ms: 50 })
+        );
+        assert_eq!(
+            quick.get("k3"),
+            Some(&QuickResult::Reachable { latency_ms: 20 })
+        );
+        assert_eq!(quick.get("k4"), Some(&QuickResult::Unreachable));
+        assert_eq!(
+            rank(&outcomes, &quick, &candidates),
+            ["k0", "k1", "k3", "k2"]
+        );
+    }
+
+    #[test]
+    fn no_ping_when_proven_candidates_are_enough() {
+        let candidates = keys(4);
+        let outcomes: HashMap<String, Outcome> = [
+            ("k0", checked(Verdict::Works, 300)),
+            ("k1", checked(Verdict::Works, 100)),
+            ("k2", checked(Verdict::Slow, 400)),
+            (
+                "k3",
+                Outcome::Deferred {
+                    retry_after_secs: 30,
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(k, o)| (k.to_owned(), o))
+        .collect();
+        let (ranked, targets) = ping_plan(&candidates, &outcomes, 0);
+        assert_eq!(ranked, ["k1", "k0", "k2"]);
+        assert!(targets.is_empty());
+
+        // Двух из этой группы хватает вместе с уже набранным кандидатом.
+        let (_, targets) = ping_plan(&candidates[..2], &outcomes, 1);
+        assert!(targets.is_empty());
     }
 }

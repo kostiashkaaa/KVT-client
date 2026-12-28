@@ -75,15 +75,26 @@ pub fn spawn(app: AppHandle) {
 }
 
 async fn on_resume(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let epoch = state.epoch();
+    let connection = state.connection_id();
+    let key = state.selected().map(|entry| entry.key);
     if !matches!(
         query_status().await,
         Ok(Some(ServiceStatus::Connected { .. }))
     ) {
         return;
     }
-    let state = app.state::<AppState>();
-    let epoch = state.epoch();
-    if health::check(&state.health).await.is_ok() {
+    // Пока спрашивали статус, могли отключиться или переподключиться.
+    if !state.same_connection(connection, key.as_deref()) {
+        return;
+    }
+    let alive = health::check(&state.health).await.is_ok();
+    // Пока шла проверка, подключение тоже могло смениться.
+    if !state.same_connection(connection, key.as_deref()) {
+        return;
+    }
+    if alive {
         crate::tunnel::set(app, Some(true));
         return;
     }
@@ -93,10 +104,14 @@ async fn on_resume(app: &AppHandle) {
     tracing::info!("после сна данные не идут — переподключение");
     match crate::connect_auto(app, epoch, true).await {
         Err(crate::ConnectionError::Cancelled) => return,
-        Err(e) => tracing::warn!(error = %e, "переподключение после сна не удалось"),
-        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "переподключение после сна не удалось");
+            state.watchdog_wake.notify_one();
+        }
+        // Успешное подключение запускает `spawn_verify`: он сам проверит туннель и
+        // разбудит автопереключение, если сбой подтвердится, — второй проверки нет.
+        Ok(ServiceStatus::Connected { .. }) => {}
+        Ok(_) => state.watchdog_wake.notify_one(),
     }
     crate::tray::refresh(app).await;
-    // Если и это не помогло — автопереключение проверит и заменит сервер.
-    state.watchdog_wake.notify_one();
 }

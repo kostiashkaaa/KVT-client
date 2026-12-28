@@ -155,7 +155,7 @@ async fn on_join(app: &AppHandle, retry: bool, switched: bool) -> bool {
         }
         let _ = connect_current(app, true).await;
     } else if plan.disconnect {
-        let _ = disconnect_service().await;
+        let _ = disconnect_service(app).await;
     }
     if plan.connect || plan.disconnect || reconnect {
         crate::tray::refresh(app).await;

@@ -13,9 +13,6 @@ import {
 } from "./api";
 import { dismissKey } from "./notices.svelte";
 
-/** Пинг при открытии окна — только для небольших списков. */
-const AUTO_PING_MAX = 200;
-
 export class ServerChecks {
   /** Быстрый пинг: итог по ключам серверов. */
   results = $state<Record<string, QuickResult>>({});
@@ -44,24 +41,6 @@ export class ServerChecks {
   }) {
     this.deps = deps;
   }
-
-  /** Пинг при открытии окна: колонка задержки сразу заполнена, а не «—».
-   *  Только TCP без TLS (DPI не замечает) и только для небольших списков. */
-  autoPing = async () => {
-    const groups = this.deps.groups();
-    if (groups.reduce((n, g) => n + g.servers.length, 0) > AUTO_PING_MAX) return;
-    for (const g of groups) {
-      if (g.servers.length === 0 || this.checking !== null || this.fullChecking !== null) continue;
-      this.checking = g.id;
-      try {
-        this.results = { ...this.results, ...(await quickCheck(g.id)) };
-      } catch {
-        /* служба не ответила — пользователь нажмёт «Пинг» сам */
-      } finally {
-        this.checking = null;
-      }
-    }
-  };
 
   check = async (group: string) => {
     this.checking = group;

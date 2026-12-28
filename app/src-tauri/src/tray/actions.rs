@@ -148,7 +148,7 @@ pub(super) async fn act(app: &AppHandle, id: &str) -> Result<(), ActionError> {
         "toggle" => {
             if running || blocked {
                 app.state::<AppState>().user_disconnected();
-                disconnect_service().await?;
+                disconnect_service(app).await?;
                 crate::tunnel::set(app, None);
             } else {
                 reconnect(app).await?;
@@ -196,7 +196,7 @@ pub(super) async fn quit(app: &AppHandle) {
         .unwrap_or(false);
     let (vpn, _, blocked) = active(app);
     app.state::<AppState>().user_disconnected();
-    let _ = disconnect_service().await;
+    let _ = disconnect_service(app).await;
     if ks && (vpn || blocked) {
         crate::notify::show(
             app,

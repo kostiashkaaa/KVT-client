@@ -109,12 +109,12 @@ describe("expiry", () => {
     expect(expiry(sec(NOW) + 60).text).toContain("осталось 1 день");
   });
 
-  it("сегодня и просрочено — тревога", () => {
-    // Срок вышел меньше суток назад — для окна это ещё «сегодня».
-    expect(expiry(sec(NOW) - HOUR)).toEqual({ text: "Заканчивается сегодня", tone: "danger" });
-    const gone = expiry(sec(NOW) - 2 * DAY);
-    expect(gone.tone).toBe("danger");
-    expect(gone.text).toContain("продлите у провайдера");
+  it("с момента окончания предлагает продлить подписку", () => {
+    for (const elapsed of [0, HOUR, 2 * DAY]) {
+      const gone = expiry(sec(NOW) - elapsed);
+      expect(gone.tone).toBe("danger");
+      expect(gone.text).toContain("продлите у провайдера");
+    }
   });
 
   it("срок дальше года — дата с годом, без «осталось N дней»", () => {

@@ -5,7 +5,7 @@
   import { country } from "./Flag.svelte";
   import { parts } from "./ServerName.svelte";
   import { type ServerSummary } from "./api";
-  import { groupMetaParts, isWorkingServer, latency, outcomeCell, sortServers, type Cell, type ServerSort } from "./serverCells";
+  import { groupMetaParts, isExpired, isWorkingServer, latency, outcomeCell, sortServers, type Cell, type ServerSort } from "./serverCells";
   import { choice } from "./choiceStore.svelte";
   import { conn, connect, isActive } from "./connectionStore.svelte";
   import { checks, subs } from "./subscriptionsStore.svelte";
@@ -212,6 +212,7 @@
   {/if}
 
   {#each visible as { g, servers } (g.id)}
+    {@const expired = isExpired(g.meta.expire)}
     {@const open = searching || activeWorkingFilter || !collapsed.includes(g.id)}
     <div class="group">
       <div class="group-head">
@@ -241,7 +242,7 @@
           <button
             class="btn ghost"
             class:busy={checking === g.id}
-            disabled={checking !== null || fullChecking !== null}
+            disabled={expired || checking !== null || fullChecking !== null}
             onclick={() => checks.check(g.id)}
             title={t("Пинг: только TCP-соединение, без TLS — не привлекает внимание DPI", "Ping: TCP connection only, no TLS — doesn't attract DPI attention")}
           >
@@ -250,7 +251,7 @@
           <button
             class="btn ghost"
             class:busy={fullChecking === g.id}
-            disabled={checking !== null || fullChecking !== null}
+            disabled={expired || checking !== null || fullChecking !== null}
             onclick={() => checks.runFullCheck(g.id)}
             title={t("Подключается к каждому серверу и скачивает 200 КБ. К одному серверу — не чаще двух раз в минуту; если провайдер заморозил соединения, серверы с тем же SNI несколько минут не проверяются", "Connects to each server and downloads 200 KB. At most twice a minute per server; if your ISP freezes connections, servers with the same SNI aren't checked for a few minutes")}
           >

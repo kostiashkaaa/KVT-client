@@ -118,6 +118,10 @@ export function isWorkingServer(
 const GB = 2 ** 30;
 const gb = (bytes: number) => (bytes / GB).toLocaleString(locale(), { maximumFractionDigits: 1 });
 
+export function isExpired(expire: number | null, now = Date.now()): boolean {
+  return expire != null && expire * 1000 <= now;
+}
+
 /** «34 из 100 ГБ · до 19 декабря»; срок подсвечивается, когда кончается. */
 export function groupMetaParts(m: SubscriptionInfo): { text: string; soon: boolean }[] {
   const parts: { text: string; soon: boolean }[] = [];
@@ -129,8 +133,7 @@ export function groupMetaParts(m: SubscriptionInfo): { text: string; soon: boole
   }
   if (m.expire != null) {
     const days = Math.ceil((m.expire * 1000 - Date.now()) / 86_400_000);
-    if (days < 0) parts.push({ text: t("закончилась", "expired"), soon: true });
-    else if (days === 0) parts.push({ text: t("заканчивается сегодня", "expires today"), soon: true });
+    if (isExpired(m.expire)) parts.push({ text: t("закончилась", "expired"), soon: true });
     else {
       const date = new Date(m.expire * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long" });
       parts.push({ text: t(`до ${date}`, `until ${date}`), soon: days <= 3 });

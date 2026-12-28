@@ -57,8 +57,9 @@ pub(crate) struct AppState {
     /// Когда автоматика меняла сервер: лимит `watchdog::MAX_INCIDENTS` за полчаса
     /// общий для автопереключения и замены (`watchdog::take_incident`).
     pub(crate) incidents: Mutex<std::collections::VecDeque<Instant>>,
-    /// Проверка туннеля сразу после подключения не прошла: `epoch` того подключения.
-    /// Автопереключению не нужно подтверждать сбой ещё раз (см. `tunnel::spawn_verify`).
+    /// Проверка туннеля сразу после подключения не прошла: `connection_id` того
+    /// подключения. Автопереключению не нужно подтверждать сбой ещё раз (см.
+    /// `tunnel::spawn_verify`).
     pub(crate) verify_failed: Mutex<Option<u64>>,
     /// Последний итог «Почему не работает?» — для экспорта диагностики.
     pub(crate) last_diagnosis: Mutex<Option<troubleshoot::Diagnosis>>,
@@ -73,6 +74,10 @@ pub(crate) struct AppState {
     pub(crate) epoch: std::sync::atomic::AtomicU64,
     /// `epoch` последнего отключения по воле пользователя (`user_disconnected`).
     pub(crate) disconnected_at: std::sync::atomic::AtomicU64,
+    /// Номер подключения: растёт при каждом подключении и отключении, включая
+    /// автопереключение и замену сервера. Проверки запоминают его и не пишут
+    /// результат, если подключение уже другое.
+    pub(crate) connection: std::sync::atomic::AtomicU64,
     /// Итог проверки сервисов на главной (YouTube, Discord…): его читают окно и трей.
     pub(crate) services: services::Cache,
 }
@@ -110,6 +115,7 @@ impl Default for AppState {
             pending_page: Mutex::default(),
             epoch: Default::default(),
             disconnected_at: Default::default(),
+            connection: Default::default(),
             services: Default::default(),
         }
     }
@@ -149,6 +155,23 @@ impl AppState {
 
     pub(crate) fn epoch(&self) -> u64 {
         self.epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(crate) fn connection_id(&self) -> u64 {
+        self.connection.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Новое подключение или отключение: прежние проверки устарели.
+    pub(crate) fn next_connection(&self) -> u64 {
+        self.connection
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    }
+
+    /// Всё ещё то же подключение к тому же серверу: запоздавший ответ проверки
+    /// относится к нему, а не к новому.
+    pub(crate) fn same_connection(&self, connection: u64, key: Option<&str>) -> bool {
+        self.connection_id() == connection && self.selected().map(|e| e.key).as_deref() == key
     }
 
     /// Пользователь отключил VPN (или KVT отключил его за него: сервер исчез, сеть
@@ -192,5 +215,19 @@ mod tests {
         state.user_disconnected();
         let later = state.epoch();
         assert!(!state.disconnected_after(later));
+    }
+
+    /// Номер подключения меняется при каждом подключении и отключении, в том числе
+    /// автоматическом, и отличает запоздавшие ответы прежней проверки.
+    #[test]
+    fn connection_id_changes_on_every_connection() {
+        let state = AppState::default();
+        let first = state.next_connection();
+        assert_eq!(state.connection_id(), first);
+        assert!(state.same_connection(first, None));
+        let second = state.next_connection();
+        assert_ne!(first, second);
+        assert!(!state.same_connection(first, None));
+        assert!(state.same_connection(second, None));
     }
 }

@@ -58,7 +58,6 @@ export async function loadSnapshot() {
     }
     // Подписки уже есть (KVT пользовались до подсказок) — первый запуск позади.
     if (hasServers()) choice.onboarded = true;
-    void checks.autoPing();
   } finally {
     choice.restored = true;
   }

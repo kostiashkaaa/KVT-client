@@ -32,15 +32,26 @@ pub fn set(app: &AppHandle, ok: Option<bool>) {
 }
 
 /// Проверка после подключения: несколько попыток, первая — через пару секунд.
-pub fn spawn_verify(app: AppHandle) {
+/// `connection` и ключ сервера запоминаются на старте: если подключение сменилось,
+/// запоздавшие ответы и повторы прежней проверки отбрасываются.
+pub fn spawn_verify(app: AppHandle, connection: u64, key: Option<String>) {
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let epoch = state.epoch();
+        let current = || state.same_connection(connection, key.as_deref());
         tokio::time::sleep(SETTLE).await;
+        if !current() {
+            return;
+        }
         let mut worked = None;
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
+                if !current() {
+                    return;
+                }
                 tokio::time::sleep(BETWEEN).await;
+                if !current() {
+                    return;
+                }
             }
             if let Ok(trace) = health::check(&state.health).await {
                 worked = Some(trace.ms);
@@ -48,33 +59,33 @@ pub fn spawn_verify(app: AppHandle) {
             }
         }
         // Пока шла проверка, могли отключиться или переподключиться.
+        if !current() {
+            return;
+        }
         if !matches!(
             crate::query_status().await,
             Ok(Some(kvt_core::ipc::ServiceStatus::Connected { .. }))
         ) {
             return;
         }
+        if !current() {
+            return;
+        }
         set(&app, Some(worked.is_some()));
         match worked {
             Some(ms) => {
-                if let Some(entry) = state.selected() {
-                    crate::outcomes::worked(&state, &entry.key, ms);
+                if let Some(key) = key.as_deref() {
+                    crate::outcomes::worked(&state, key, ms);
                 }
-                // Туннель и zapret «Гибрида» встали: самое время узнать, открываются
-                // ли сервисы. Сюда приходят подключения с проверкой туннеля (окно, трей,
-                // профиль сети, сон); без неё (автопереключение) проверку сервисов
-                // запускает `connect_current`.
-                crate::services::spawn_after_connect(app.clone(), Duration::ZERO);
             }
             // Сбой уже подтверждён несколькими попытками: автопереключение берётся
             // за него сразу, а не на следующей минутной проверке.
-            None if state.epoch() == epoch => {
+            None => {
                 if let Ok(mut failed) = state.verify_failed.lock() {
-                    *failed = Some(epoch);
+                    *failed = Some(connection);
                 }
                 state.watchdog_wake.notify_one();
             }
-            None => {}
         }
     });
 }

@@ -223,6 +223,7 @@ mod tests {
         catalog::Entry {
             key: "k".into(),
             sub: "s".into(),
+            expire: None,
             server,
             same_as: None,
         }

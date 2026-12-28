@@ -126,6 +126,9 @@ pub(super) async fn gather(state: &AppState, focus: Option<ServiceFact>) -> Fact
         })
     });
 
+    if f.subscription.as_ref().is_some_and(|s| s.expired) {
+        return f;
+    }
     let Some(entry) = selected else {
         return f;
     };
